@@ -66,6 +66,9 @@ void LOAD_Callback_PatchMem(struct LoadQueueSlot *lqs)
 
 	LOAD_RunPtrMap((char *)sdata->ptrLevelFile, DRAM_GETOFFSETS(patchMap), patchNum);
 
+	/* CTR Unlimited's level hook (HOOKSC 0x80704014) */
+	CTRU_OnLevelLoaded((struct Level *)sdata->ptrLevelFile);
+
 	MEMPACK_SwapPacks(0);
 	MEMPACK_ClearHighMem();
 	MEMPACK_SwapPacks(sdata->gGT->activeMempackIndex);

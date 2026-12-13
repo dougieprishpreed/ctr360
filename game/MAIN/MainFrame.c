@@ -1,4 +1,7 @@
 #include <common.h>
+
+/* CTR Unlimited: the player count while drivers run stages 3-12 as 1P, 0 outside. */
+u8 g_ctrUnlimitedStagePlayers;
 #include <platform/native_renderer.h>
 
 #if defined(CTR_NATIVE)
@@ -462,6 +465,21 @@ void MainFrame_GameLogic(struct GameTracker *gGT, struct GamepadSystem *gGamepad
 								pcVar5(psVar12, psVar9);
 							}
 						}
+
+						/* CTR Unlimited (Multiplayer Maxed): once stage 2 has run (PhysLinear
+						 * reads the player count for the held item), the rest collide as 1P,
+						 * against the high-poly level. */
+						if (g_ctrUnlimited && (iVar11 == 2))
+						{
+							g_ctrUnlimitedStagePlayers = gGT->numPlyrCurrGame;
+							gGT->numPlyrCurrGame = 1;
+						}
+					}
+
+					if (g_ctrUnlimited)
+					{
+						gGT->numPlyrCurrGame = g_ctrUnlimitedStagePlayers;
+						g_ctrUnlimitedStagePlayers = 0;
 					}
 				}
 
@@ -799,6 +817,13 @@ void MainFrame_VisMemFullFrame(struct GameTracker *gGT, struct Level *level)
 
 	visMem = gGT->visMem1;
 	if (visMem == NULL)
+	{
+		return;
+	}
+
+	/* CTR Unlimited: each view rebuilds player 1's lists as it draws
+	 * (RenderAllLevelGeometry_EachViewAs1P); the 1P level files have no others. */
+	if (g_ctrUnlimited && !g_ctrUnlimitedViewVisibility)
 	{
 		return;
 	}

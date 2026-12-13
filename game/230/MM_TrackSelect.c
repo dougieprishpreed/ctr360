@@ -382,6 +382,10 @@ void MM_TrackSelect_Video_Draw(RECT *r, struct MainMenu_LevelRow *selectMenu, s1
 	RECTMENU_DrawInnerRect(r, (s16)(rectFlags | 1), GAME_TRACKER->backBuffer->otMem.uiOT);
 }
 
+/* CTR Unlimited walks the race rows on into the battle rows. */
+CTR_STATIC_ASSERT(offsetof(struct OverlayDATA_230, battleTracks) ==
+                  offsetof(struct OverlayDATA_230, arcadeTracks) + MM_TRACK_SELECT_ARCADE_TRACK_COUNT * sizeof(struct MainMenu_LevelRow));
+
 b16 MM_TrackSelect_boolTrackOpen(struct MainMenu_LevelRow *menuSelect)
 {
 	s16 flag;
@@ -389,6 +393,13 @@ b16 MM_TrackSelect_boolTrackOpen(struct MainMenu_LevelRow *menuSelect)
 
 	flag = menuSelect->unlock;
 	unlocked = false;
+
+	/* CTR Unlimited opens every track, Oxide Station in any player count included
+	 * (its rebuilt check, 0x800af4ac in overlay 230). */
+	if (g_ctrUnlimited)
+	{
+		return flag >= MM_TRACK_UNLOCK_1P_ONLY;
+	}
 
 	if ((flag == MM_TRACK_UNLOCK_ALWAYS) || ((flag == MM_TRACK_UNLOCK_1P_ONLY) && (GAME_TRACKER->numPlyrNextGame == 1)) ||
 	    ((flag >= 0) && CHECK_ADV_BIT(GAME_PROGRESS.unlocks, flag)))
@@ -582,6 +593,15 @@ void MM_TrackSelect_MenuProc(struct RectMenu *menu)
 		trackCountValue = currTrack;
 		CTR_PSX_KEEP_VALUE_RELAXED(trackCountValue);
 		numTracks = trackCountValue;
+#ifdef CTR_NATIVE
+		/* CTR Unlimited lists its seven custom tracks after the race tracks, outside
+		 * Time Trial: the battle rows, which follow the race rows, raced outside battle
+		 * mode load them (LOAD_GetBigfileIndex). */
+		if (g_ctrUnlimited && ((GAME_TRACKER->gameMode1 & TIME_TRIAL) == 0))
+		{
+			numTracks = MM_TRACK_SELECT_ARCADE_TRACK_COUNT + MM_TRACK_SELECT_BATTLE_TRACK_COUNT;
+		}
+#endif
 	}
 	{
 		register u32 trackStatePage CTR_PSX_REGISTER("$2");
@@ -1137,9 +1157,16 @@ trackSelectionMenuDone:
 				trackNameIndex = levelMeta[trackLevelID].name_LNG;
 #ifndef CTR_NATIVE
 				asm("sra %0,%0,16" : "+r"(rowNameY));
-#endif
 				MM_DRAW_LINE_WIDE_FLAGS(CTR_PSX_PAGE_LVALUE(char **, uiPage, MM_LANGUAGE_STRINGS_PAGE_OFFSET, GAME_LANGUAGE_STRINGS)[trackNameIndex], rowNameX,
 				                        rowNameY, FONT_BIG, ORANGE);
+#else
+				{
+					const char *customName = CTRU_TrackName(trackLevelID);
+					MM_DRAW_LINE_WIDE_FLAGS(customName != NULL ? (char *)customName
+					                                           : CTR_PSX_PAGE_LVALUE(char **, uiPage, MM_LANGUAGE_STRINGS_PAGE_OFFSET, GAME_LANGUAGE_STRINGS)[trackNameIndex],
+					                        rowNameX, rowNameY, FONT_BIG, ORANGE);
+				}
+#endif
 				rowDrawRectArg = &rowRect;
 				if ((MM_TRACK_CHANGE_FRAMES == 0) && (((s16)rowIndex) == MM_TRACK_SELECT_CENTER_ROW))
 				{

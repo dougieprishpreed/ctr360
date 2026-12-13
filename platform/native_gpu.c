@@ -2202,6 +2202,16 @@ int ParsePrimitive(P_TAG *polyTag)
 {
 	const int primType = polyTag->code & 0xF0;
 
+	/* A batch can outgrow the split and vertex buffers: CTR Unlimited draws every
+	 * split-screen view at 1P detail (Crow Forest 4P measured 10,364 splits and
+	 * 56,835 vertices in one batch; retail 4P 273 and 4,938). Draw what is queued
+	 * first, in OT order as DR_MOVE does, rather than drop state changes or write
+	 * past the vertex buffer. 64 vertices covers any one primitive. */
+	if ((s_gpu.splitIndex + 2 >= MAX_DRAW_SPLITS) || (s_gpu.vertexIndex + 64 > (int)MAX_VERTEX_BUFFER_SIZE))
+	{
+		DrawAllSplits();
+	}
+
 	int primLength = 0;
 	bool handledZeroLength = false;
 

@@ -524,15 +524,18 @@ def dram_swap_sites(raw, entry_index, excluded):
     first = offs[0]
     if (first < 0) or (first & 3):
         return None
-    # Structural invariants of the format: offsets ascend, stay inside the file
-    # and address the content (before the map itself, which sits at the end).
-    prev = -1
+    # Structural invariants of the format: offsets are distinct, stay inside the
+    # file and address the content (before the map itself, which sits at the end).
+    # The retail tools wrote them ascending; CTR Unlimited's custom tracks (the
+    # arenas' 3P/4P levels on its patched disc) list them in another order, which
+    # the loader doesn't mind.
+    if len(set(offs)) != count:
+        return None
     for o in offs:
-        if (o < 0) or (o & 3) or ((4 + o + 4) > n) or (o < prev):
+        if (o < 0) or (o & 3) or ((4 + o + 4) > n):
             return None
         if 4 + o >= map_at:
             return None
-        prev = o
 
     sites = [(0, 4), (map_at, 4)]
     for i in range(count):
@@ -682,13 +685,17 @@ def dram_level_scalar_sites(raw, sites, entry_index):
     def u32(off):
         return struct.unpack_from('<I', base, off)[0]
 
-    # required: mesh_info, anim_tex, models array - mapped, aligned, in-file
-    for f in (0, 8):
-        if f not in frame:
-            return None
-        v = u32(4 + f)
-        if (v & 3) or v == 0 or (v + 0x10) > n:
-            return None
+    # required: mesh_info - mapped, aligned, in-file
+    if 0 not in frame:
+        return None
+    v = u32(4)
+    if (v & 3) or v == 0 or (v + 0x10) > n:
+        return None
+    # anim_tex: every retail level has one; two of CTR Unlimited's custom tracks
+    # have none (0, unmapped), which its rebuilt CTR_CycleTex_LEV checks for.
+    v = u32(4 + 8)
+    if v != 0 and ((8 not in frame) or (v & 3) or (v + 0x10) > n):
+        return None
     # optional: skybox, InstDefs - 0 is legal; non-zero must look like a pointer
     for f in (4, 16):
         v = u32(4 + f)

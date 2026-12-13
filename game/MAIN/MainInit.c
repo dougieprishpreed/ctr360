@@ -145,6 +145,15 @@ void MainInit_PrimMem(struct GameTracker *gGT)
 {
 	int size = MainInit_GetPrimMemSize(gGT);
 
+	/* CTR Unlimited fills the rest of its 8 MB with primitives once a track is in
+	 * (CTR-ModSDK USE_MOREPRIM, stage 7). Here the buffers are made before the
+	 * level loads, so they take a fixed 512 KB each instead: room for a 1P level
+	 * in each of four views, inside the larger memory pack. */
+	if (g_ctrUnlimited && (size != 0) && (gGT->levelID <= CITADEL_CITY) && (size < 0x80000))
+	{
+		size = 0x80000;
+	}
+
 	if (size == 0)
 	{
 		return;
@@ -200,6 +209,12 @@ void MainInit_OTMem(struct GameTracker *gGT)
 	size = 0x3000;
 
 EndFunc:
+
+	/* CTR Unlimited (Multiplayer Maxed) */
+	if (g_ctrUnlimited)
+	{
+		size = 0x20000;
+	}
 
 	MainDB_OTMem(&gGT->db[0].otMem, size);
 	MainDB_OTMem(&gGT->db[1].otMem, size);

@@ -354,6 +354,7 @@ internal int NativeDiscImage_LoadRoot(void)
 }
 
 int g_ctrUnlimited;
+int g_ctrUnlimitedViewVisibility;
 
 int NativeDiscImage_Init(const char *assetsDir)
 {

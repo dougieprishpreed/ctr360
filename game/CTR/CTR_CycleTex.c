@@ -11,6 +11,13 @@ void CTR_CycleTex_LEV(struct AnimTex *animtex, int timer)
 	struct AnimTex *curAnimTex = animtex;
 	{ g_ctr360_ctxWalkGuard = 0; }
 
+	/* CTR Unlimited rebuilt this function to return on a level without animated
+	 * textures (some of its custom tracks have none); retail levels always have them. */
+	if (animtex == NULL)
+	{
+		return;
+	}
+
 	// Termination is determined by pointer to First AnimTex
 	while (*(int *)curAnimTex != (int)animtex)
 	{

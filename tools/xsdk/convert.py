@@ -33,10 +33,12 @@ SYNC = b'\x00' + b'\xff' * 10 + b'\x00'
 SERIAL = b'SCUS_944.26'
 COMPRESSED = {'.chd', '.pbp', '.ecm', '.cso', '.7z', '.zip', '.rar'}
 DIALOG_TITLE = 'Choose your Crash Team Racing (USA) disc image'
-# SHA-256 of the converted image this release was tested with. Other good
-# dumps can differ in sectors the game never reads; they are accepted when
-# every conversion check passes.
+# SHA-256 of the converted images this release was tested with: the retail
+# disc, and the same disc patched to CTR Unlimited 1.0.0 (its xdelta), which
+# plays as CTR Unlimited. Other good dumps can differ in sectors the game never
+# reads; they are accepted when every conversion check passes.
 TESTED_CONVERSION = 'c4c8d6ecd00c7e8acfd1640cc4b64a3f7ff071fc89348982c07dca8794bfc70e'
+TESTED_CONVERSION_CTR_UNLIMITED = '1d6f5b173cb530e73d2d77763d26098e66c2ebe82711fbb0be899cc2a0068d2a'
 
 
 class Failure(Exception):
@@ -108,7 +110,7 @@ def resolve_cue(cue):
 
 
 def check_disc(disc):
-    """Reject anything but an original NTSC-U raw dump, with a reason."""
+    """Reject anything but an NTSC-U raw dump, with a reason; True when it is patched to CTR Unlimited."""
     from iso_bigfile import IsoImage
     if disc.suffix.lower() in COMPRESSED:
         raise Failure('%s files are compressed. Extract or convert the image back to .cue/.bin first.' % disc.suffix)
@@ -126,6 +128,8 @@ def check_disc(disc):
         boot = iso.read(cnf.lba, min(cnf.size, 2048)).upper() if cnf and not cnf.is_dir else b''
         big = iso.find('BIGFILE.BIG')
         header = iso.read(big.lba, 8) if big else b''
+        # CTR Unlimited's patch adds its hook file; the game checks for it too.
+        unlimited = iso.find('HOOKSC.BIN') is not None
     finally:
         iso.close()
     if SERIAL not in boot:
@@ -138,6 +142,7 @@ def check_disc(disc):
         if 0 < struct.unpack_from('>i', header, 4)[0] < 0x10000:
             raise Failure('This image has already been converted. Choose your original disc dump instead.')
         raise Failure('BIGFILE.BIG is damaged.')
+    return unlimited
 
 
 def digest(path):
@@ -159,7 +164,9 @@ def convert(disc, game, replace):
     if target.exists() and target.resolve() == disc.resolve():
         raise Failure('That is the converted image. Choose your original disc dump instead.')
     print('Image: %s' % disc)
-    check_disc(disc)
+    unlimited = check_disc(disc)
+    if unlimited:
+        print('It is patched to CTR Unlimited; CTR360 will play it as CTR Unlimited.')
     work = HERE / 'work'
     work.mkdir(exist_ok=True)
     need = disc.stat().st_size + (64 << 20)
@@ -186,7 +193,7 @@ def convert(disc, game, replace):
                 raise Failure('The conversion failed unexpectedly. Details: %s' % log) from None
             finally:
                 sys.argv = argv
-        tested = digest(partial) == TESTED_CONVERSION
+        tested = digest(partial) == (TESTED_CONVERSION_CTR_UNLIMITED if unlimited else TESTED_CONVERSION)
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
             os.replace(partial, target)

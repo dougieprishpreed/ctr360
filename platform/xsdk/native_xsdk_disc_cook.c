@@ -28,6 +28,21 @@ __asm__(".section .rodata.ctr360_cook_recipe,\"a\"\n"
         "\t.previous\n");
 extern const unsigned char ctr360CookRecipe[], ctr360CookRecipeEnd[];
 
+/* The same for CTR Unlimited's patched image (the retail .bin with the mod's
+ * xdelta applied): its own size, so the image beside default.xex picks the recipe. */
+#ifndef CTR360_COOK_RECIPE_CTRU
+#error "build.sh passes CTR360_COOK_RECIPE_CTRU, the path of platform/xsdk/cook_recipe_ctru.bin"
+#endif
+__asm__(".section .rodata.ctr360_cook_recipe_ctru,\"a\"\n"
+        "\t.balign 4\n"
+        "\t.globl ctr360CookRecipeCtru\n"
+        "ctr360CookRecipeCtru:\n"
+        "\t.incbin \"" CTR360_COOK_RECIPE_CTRU "\"\n"
+        "\t.globl ctr360CookRecipeCtruEnd\n"
+        "ctr360CookRecipeCtruEnd:\n"
+        "\t.previous\n");
+extern const unsigned char ctr360CookRecipeCtru[], ctr360CookRecipeCtruEnd[];
+
 /* Pinstripe's boss heads, which images converted before 1.0.4.0 kept as on
  * the disc (platform/xsdk/entry_patches.bin, from make_cook_recipe.py
  * --entry-patches): fixed in memory as the game reads them. */
@@ -214,7 +229,7 @@ static void CookScreen_Progress(void *context, uint32_t done, uint32_t sectors)
  * has to look for the image anew; 0 when nothing changed. */
 int NativeXsdk_PrepareDisc(void)
 {
-    struct NativeDiscCookRecipe recipe;
+    struct NativeDiscCookRecipe recipe, unlimited;
     struct CookProgress progress;
     struct stat info;
     char source[400], cue[400], body[512], note[XSDK_LAUNCH_DATA_MAX_BYTES + 1], self[300];
@@ -228,12 +243,19 @@ int NativeXsdk_PrepareDisc(void)
     if (strncmp(note, COOK_NOTE, strlen(COOK_NOTE)) == 0) Platform_LogWarn("[disc] %s\n", note + strlen(COOK_NOTE));
     if (stat(COOK_IMAGE, &info) == 0 || stat("game:/assets/BIGFILE.BIG", &info) == 0) return 0;
     Platform_WatchStage("disc-convert");
-    if (!NativeDiscCook_OpenRecipe(&recipe, ctr360CookRecipe, (size_t)(ctr360CookRecipeEnd - ctr360CookRecipe)))
+    if (!NativeDiscCook_OpenRecipe(&recipe, ctr360CookRecipe, (size_t)(ctr360CookRecipeEnd - ctr360CookRecipe)) ||
+        !NativeDiscCook_OpenRecipe(&unlimited, ctr360CookRecipeCtru, (size_t)(ctr360CookRecipeCtruEnd - ctr360CookRecipeCtru)))
     {
         Platform_LogError("[disc] the cook recipe in this XEX is damaged\n");
         return 0;
     }
     found = NativeDiscCook_FindImage(COOK_FOLDER, recipe.imageBytes, source, sizeof(source), &bytes);
+    if (found && bytes == unlimited.imageBytes)
+    {
+        /* The retail image's size wins when both are here; this one is CTR Unlimited. */
+        recipe = unlimited;
+        Platform_LogWarn("[disc] %s has the size of the CTR Unlimited image\n", source);
+    }
     name = source + strlen(COOK_FOLDER);
     if (!CookScreen_Open())
     {
@@ -244,15 +266,16 @@ int NativeXsdk_PrepareDisc(void)
     {
         CookScreen_Fail("CTR360 needs your disc image",
                         "Copy the .bin of your own Crash Team Racing disc (USA, SCUS-94426) into this folder, beside "
-                        "default.xex, and start CTR360 again. It is converted here, on the console, once.\n"
+                        "default.xex, and start CTR360 again. It is converted here, on the console, once. A .bin "
+                        "patched to CTR Unlimited 1.0.0 converts too, and plays as CTR Unlimited.\n"
                         "A PC can convert it instead, with the converter in the CTR360-Xbox360 zip.");
     }
-    if (bytes != recipe.imageBytes)
+    if (bytes != recipe.imageBytes && bytes != unlimited.imageBytes)
     {
         snprintf(body, sizeof(body),
                  "%s is %lu bytes, so it isn't an image of the USA disc (SCUS-94426): that is a .bin of %lu bytes, "
-                 "dumped with 2352-byte sectors. It was left as it is.",
-                 name, (unsigned long)bytes, (unsigned long)recipe.imageBytes);
+                 "dumped with 2352-byte sectors (%lu once patched to CTR Unlimited 1.0.0). It was left as it is.",
+                 name, (unsigned long)bytes, (unsigned long)recipe.imageBytes, (unsigned long)unlimited.imageBytes);
         CookScreen_Fail("This disc image can't be used", body);
     }
     mkdir("game:/assets", 0777);
@@ -277,9 +300,9 @@ int NativeXsdk_PrepareDisc(void)
         break;
     case NATIVE_DISC_COOK_MISMATCH:
         snprintf(body, sizeof(body),
-                 "%s has the USA disc's size but not its data, so the copy didn't come out as the game needs it. "
-                 "%s was left as it is. A clean dump of the disc converts, here or on a PC.",
-                 name, name);
+                 "%s has the size of the USA disc%s but not its data, so the copy didn't come out as the game "
+                 "needs it. %s was left as it is. A clean dump of the disc converts, here or on a PC.",
+                 name, recipe.imageBytes == unlimited.imageBytes ? " patched to CTR Unlimited 1.0.0" : "", name);
         CookScreen_Fail("This disc image can't be used", body);
         break;
     case NATIVE_DISC_COOK_READ_FAILED:

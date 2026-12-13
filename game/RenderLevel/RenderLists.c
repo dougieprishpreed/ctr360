@@ -241,6 +241,13 @@ static int RenderLists_Walk1P2P(struct BSP *bspRoot, const int *visLeafList, str
 	struct RenderListsScratchRecord *stack = stackBase;
 	struct BSP *branch = bspRoot;
 	int lodDistanceThreshold = (numPlyr == 1) ? CTR_SCRATCHPAD_PTR(struct MainRenderLevelGeometryScratch, 0)->bspLodDistanceThreshold : 0x1540;
+
+	/* CTR Unlimited zeroes the depth this compares (its render loop rewrites the
+	 * mfc2 at 0x80070090 to "ori t0, zero, 0"), so every leaf takes the near lists. */
+	if (g_ctrUnlimited)
+	{
+		lodDistanceThreshold = 0x7fffffff;
+	}
 	int count = 0;
 
 	if (bspRoot == 0 || pb == 0)

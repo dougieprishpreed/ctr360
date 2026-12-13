@@ -37,6 +37,14 @@ void Platform_PollHostEvents(void);
 /* Nonzero when the disc image is CTR Unlimited (its HOOKSC.BIN is on the disc):
  * the game then plays as that mod does. Set before the game starts. */
 extern int g_ctrUnlimited;
+/* Set while a CTR Unlimited view rebuilds player 1's visibility for itself. */
+extern int g_ctrUnlimitedViewVisibility;
+/* The real player count while CTR Unlimited runs driver stages as 1P, else 0. */
+extern unsigned char g_ctrUnlimitedStagePlayers;
+/* A CTR Unlimited custom track's name (game/CTRU/CTRU.c), or NULL. */
+const char *CTRU_TrackName(int levelID);
+struct Level;
+void CTRU_OnLevelLoaded(struct Level *level);
 int Platform_PollInput(void);
 
 #if defined(CTR_NATIVE)

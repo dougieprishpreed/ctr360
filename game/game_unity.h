@@ -100,6 +100,7 @@
 
 #include "LIST.c"
 
+#include "CTRU/CTRU.c"
 #include "LOAD/LOAD_Callbacks.c"
 #include "LOAD/LOAD_ModelPtrs.c"
 #include "LOAD/LOAD_File.c"

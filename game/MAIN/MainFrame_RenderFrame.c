@@ -969,6 +969,93 @@ static s32 RenderAllLevelGeometry_ScaleDistanceShift8(s32 distToScreen, s32 scal
 	return CTR_MipsSra(product, 8);
 }
 
+/* CTR Unlimited's Multiplayer Maxed (CTR-ModSDK USE_HIGHMP, MainFrame_08_RenderFrame.c): every
+ * split-screen view draws the level as the 1P view does, from the 1P level files, whose visibility
+ * lists exist for one player only. Each view in turn stands in as player 1: its driver and camera
+ * take slot 0, slot 0's visibility is rebuilt for it, and the level, sky and glow are drawn into
+ * its own push buffer. The depth thresholds come from player 1's view, as the mod's do. */
+static void RenderAllLevelGeometry_EachViewAs1P(struct GameTracker *gGT, struct Level *level1, struct mesh_info *ptr_mesh_info)
+{
+	struct MainRenderLevelGeometryScratch *scratch = CTR_SCRATCHPAD_PTR(struct MainRenderLevelGeometryScratch, 0);
+	int numPlyrCurrGame = gGT->numPlyrCurrGame;
+	struct Driver *d0 = gGT->drivers[0];
+	struct CameraDC dc0;
+	s32 distToScreen;
+	int i;
+
+	memcpy(&dc0, &gGT->cameraDC[0], sizeof(struct CameraDC));
+
+	if ((level1->configFlags & 4) == 0)
+	{
+		AnimateWater1P(gGT->timer, level1->numWaterVertices, level1->ptr_water, level1->ptr_tex_waterEnvMap, gGT->visMem1->visOVertList[0]);
+	}
+	else
+	{
+		AnimateQuad(gGT->timer << 7, level1->numSCVert, level1->ptrSCVert, gGT->visMem1->visSCVertList[0]);
+	}
+
+	if ((gGT->levelID == ADVENTURE_GARAGE) || (((gGT->gameMode1 & GAME_CUTSCENE) != 0) && (gGT->levelID != INTRO_CRASH)))
+	{
+		scratch->depthScale = 0x1e00;
+		scratch->bspLodDistanceThreshold = 0x640;
+		scratch->textureLodDepthThreshold0 = 0x640;
+		scratch->textureLodDepthThreshold1 = 0x500;
+		scratch->topLevelNearDepthThreshold = 0x280;
+		scratch->recursiveNearDepthThreshold = 0x140;
+		scratch->fullDynamicFadeDepthStart = scratch->bspLodDistanceThreshold + MAIN_RENDER_LEVEL_GEOMETRY_FULL_DYNAMIC_FADE_OFFSET;
+	}
+	else
+	{
+		distToScreen = gGT->pushBuffer[0].distanceToScreen_PREV;
+		scratch->depthScale = RenderAllLevelGeometry_ScaleDistanceShift8(distToScreen, 0x2080);
+		scratch->bspLodDistanceThreshold = CTR_MipsMulLo(distToScreen, 0x1a);
+		scratch->textureLodDepthThreshold0 = CTR_MipsMulLo(distToScreen, 0x18);
+		scratch->textureLodDepthThreshold1 = CTR_MipsMulLo(distToScreen, 0xc);
+		scratch->topLevelNearDepthThreshold = CTR_MipsMulLo(distToScreen, 7);
+		scratch->recursiveNearDepthThreshold = RenderAllLevelGeometry_ScaleDistanceShift8(distToScreen, 0x380);
+		scratch->fullDynamicFadeDepthStart = CTR_MipsAddLo(scratch->bspLodDistanceThreshold, MAIN_RENDER_LEVEL_GEOMETRY_FULL_DYNAMIC_FADE_OFFSET);
+	}
+
+	gGT->bspLeafsDrawn = 0;
+	for (i = 0; i < numPlyrCurrGame; i++)
+	{
+		struct PushBuffer *pushBuffer = &gGT->pushBuffer[i];
+
+		CTR_ClearRenderLists_1P2P(gGT, 1);
+		RenderLists_PreInit();
+
+		if (i != 0)
+		{
+			gGT->drivers[0] = gGT->drivers[i];
+			memcpy(&gGT->cameraDC[0], &gGT->cameraDC[i], sizeof(struct CameraDC));
+		}
+
+		gGT->numPlyrCurrGame = 1;
+		if ((gGT->renderFlags & RENDER_FLAG_VISMEM_REFRESH_MASK) != 0)
+		{
+			g_ctrUnlimitedViewVisibility = 1;
+			MainFrame_VisMemFullFrame(gGT, level1);
+			g_ctrUnlimitedViewVisibility = 0;
+		}
+		gGT->numPlyrCurrGame = (u8)numPlyrCurrGame;
+
+		/* RenderLists_Walk1P2P keeps every leaf at full detail under CTR Unlimited. */
+		gGT->bspLeafsDrawn += RenderLists_Init1P2P(ptr_mesh_info->bspRoot, gGT->visMem1->visLeafList[0], pushBuffer, (u32)&gGT->LevRenderLists[0],
+		                                           gGT->visMem1->bspList[0], 1);
+		DrawLevelOvr1P(&gGT->LevRenderLists[0], pushBuffer, (struct BSP *)ptr_mesh_info, &gGT->backBuffer->primMem, gGT->visMem1->visFaceList[0],
+		               level1->ptr_tex_waterEnvMap);
+		DrawSky_Full(level1->ptr_skybox, pushBuffer, &gGT->backBuffer->primMem);
+
+		if ((level1->configFlags & 1) != 0)
+		{
+			CAM_SkyboxGlow(&level1->glowGradient[0], pushBuffer, &gGT->backBuffer->primMem, &pushBuffer->ptrOT[0x3ff]);
+		}
+	}
+
+	gGT->drivers[0] = d0;
+	memcpy(&gGT->cameraDC[0], &dc0, sizeof(struct CameraDC));
+}
+
 void RenderAllLevelGeometry(struct GameTracker *gGT, struct Level *level1, struct mesh_info *ptr_mesh_info)
 {
 	int i;
@@ -989,6 +1076,12 @@ void RenderAllLevelGeometry(struct GameTracker *gGT, struct Level *level1, struc
 	}
 
 	numPlyrCurrGame = gGT->numPlyrCurrGame;
+
+	if (g_ctrUnlimited)
+	{
+		RenderAllLevelGeometry_EachViewAs1P(gGT, level1, ptr_mesh_info);
+		return;
+	}
 
 	if (numPlyrCurrGame == 1)
 	{

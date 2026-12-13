@@ -73,8 +73,17 @@ void AnimateQuadVertex(int timer, struct SCVert *scVert, u32 *visBits)
 void AnimateQuad(int timer, int numSCVert, struct SCVert *scVert, int *visSCVertList)
 {
 	u32 *visList = (u32 *)visSCVertList;
-	u32 visBits = CTR_ReadU32LE(visList++);
+	u32 visBits;
 	int bitCount = 32;
+
+	/* CTR Unlimited's custom tracks can set the SCVert flag with no SCVerts and no
+	 * visibility list; the PS1 reads one unused word from address 0 there. */
+	if (numSCVert == 0)
+	{
+		return;
+	}
+
+	visBits = CTR_ReadU32LE(visList++);
 
 	CTC2(0, 21);
 	CTC2(0, 22);

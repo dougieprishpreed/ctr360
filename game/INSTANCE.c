@@ -44,11 +44,24 @@ void INSTANCE_Birth(struct Instance *inst, struct Model *model, const char *name
 	inst->thread = th;
 	inst->compressedNormalAndDriverIndex = 0;
 
-	for (i = 0; i < gGT->numPlyrCurrGame; i++)
+	/* CTR Unlimited runs driver stages 3-12 as 1P (MainFrame_GameLogic); an instance
+	 * born there gets every player's view too, where the PS1 leaves the others
+	 * holding whatever the pool slot held before. Those born there also start
+	 * with no OT range: turbo flames take the 1P flag that skips their own range
+	 * and draw through one VehTurbo_ProcessBucket copies from the driver, which it
+	 * skips while the driver is a far decal in that view (Crow Forest 2P/4P). A
+	 * zero range draws nothing until a copy arrives; the PS1 draws through the
+	 * slot's stale OT address. */
+	for (i = 0; i < ((g_ctrUnlimitedStagePlayers != 0) ? g_ctrUnlimitedStagePlayers : gGT->numPlyrCurrGame); i++)
 	{
 		inst->idpp[i].mh = 0;
 		inst->idpp[i].pushBuffer = &gGT->pushBuffer[i];
 		inst->idpp[i].instFlags = 0;
+		if (g_ctrUnlimitedStagePlayers != 0)
+		{
+			inst->idpp[i].otRangeNormal = 0;
+			inst->idpp[i].otRangeSecondary = 0;
+		}
 	}
 }
 

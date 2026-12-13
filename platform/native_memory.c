@@ -15,6 +15,8 @@
 // Native uses the NTSC-U 926 mempack window inside the retail 2 MiB address
 // space so memory regressions fail here as they would on PSX.
 #define CTR_NATIVE_MEMPACK_BUFFER_SIZE  0x200000u
+/* CTR Unlimited runs in the PS1's 8 MB expansion (CTR-ModSDK USE_RAMEX). */
+#define CTR_NATIVE_MEMPACK_RAMEX_SIZE   0x800000u
 #define CTR_NATIVE_MEMPACK_START_OFFSET 0xba9f0u
 #define CTR_NATIVE_MEMPACK_SIZE         0x144e10u
 
@@ -28,7 +30,7 @@ union NativeScratchpadStorage
 
 CTR_STATIC_ASSERT(sizeof(union NativeScratchpadStorage) == CTR_SCRATCHPAD_SIZE);
 
-global_variable char s_mempackMemory[CTR_NATIVE_MEMPACK_BUFFER_SIZE];
+global_variable char s_mempackMemory[CTR_NATIVE_MEMPACK_RAMEX_SIZE];
 global_variable struct PlatformMempackArena s_mempackArena;
 global_variable union NativeScratchpadStorage s_scratchpadMemory;
 u8 *gCTRNativeScratchpadBase;
@@ -48,6 +50,12 @@ void Platform_ConfigureMempackArena(void)
 	s_mempackArena.endOfMemory = &s_mempackMemory[CTR_NATIVE_MEMPACK_BUFFER_SIZE];
 	s_mempackArena.size = CTR_NATIVE_MEMPACK_SIZE;
 	s_mempackArena.backingSize = CTR_NATIVE_MEMPACK_BUFFER_SIZE;
+	if (g_ctrUnlimited)
+	{
+		s_mempackArena.endOfMemory = &s_mempackMemory[CTR_NATIVE_MEMPACK_RAMEX_SIZE];
+		s_mempackArena.size = CTR_NATIVE_MEMPACK_RAMEX_SIZE - CTR_NATIVE_MEMPACK_START_OFFSET - MEMPACK_PS1_END_GUARD_SIZE;
+		s_mempackArena.backingSize = CTR_NATIVE_MEMPACK_RAMEX_SIZE;
+	}
 }
 
 const struct PlatformMempackArena *Platform_InitMempackArena(void)

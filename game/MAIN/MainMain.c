@@ -434,7 +434,8 @@ u32 main(void)
 			// main menu is idle, load that level with those mode flags (e.g. 42
 			// with 60080000 runs the ending into the credits). CTR_TEST_PLAYERS=<n>
 			// loads it for that many players (mode 0 is then a VS race, no bots);
-			// CTR_TEST_WEAPON=<item id> hands player 1 that item once the race is on.
+			// CTR_TEST_WEAPON=<item id>[,<item id>...] hands player 1 those items in
+			// turn, one whenever its slot is empty, once the race is on.
 			{
 				static int s_testJumped;
 				const char *testLevel = getenv("CTR_TEST_LEVEL");
@@ -456,7 +457,13 @@ u32 main(void)
 				    (sdata->Loading.stage == LOAD_IDLE) && (gGT->drivers[0] != NULL) && (gGT->trafficLightsTimer <= 0) &&
 				    (gGT->drivers[0]->heldItemID == HELD_ITEM_NONE))
 				{
-					gGT->drivers[0]->heldItemID = (DriverHeldItem)atoi(getenv("CTR_TEST_WEAPON"));
+					static int s_testWeaponIndex;
+					const char *list = getenv("CTR_TEST_WEAPON");
+					int count = 1, pick;
+					for (const char *c = list; *c; c++) count += (*c == ',');
+					pick = s_testWeaponIndex++ % count;
+					while (pick-- > 0) list = strchr(list, ',') + 1;
+					gGT->drivers[0]->heldItemID = (DriverHeldItem)atoi(list);
 					gGT->drivers[0]->numHeldItems = 1;
 					gGT->drivers[0]->itemRollTimer = 0;
 				}

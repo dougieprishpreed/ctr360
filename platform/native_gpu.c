@@ -310,7 +310,11 @@ internal void DrawEnvDimensionsInt(int *width, int *height)
 	}
 }
 
-void DrawEnvOffset(float *ofsX, float *ofsY)
+/* Whole PlayStation pixels: both offsets are differences of halfword
+ * coordinates. In float, each vertex of each polygon went from integer to
+ * float and back through memory, two load-hit-stores a coordinate on the
+ * console (MakeVertexQuad had 8). */
+void DrawEnvOffset(int *ofsX, int *ofsY)
 {
 	if (activeDrawEnv.dfe)
 	{
@@ -354,7 +358,7 @@ void MakeLineArray(GrVertex *vertex, VERTTYPE *p0, VERTTYPE *p1)
 	const VERTTYPE dx = p1[0] - p0[0];
 	const VERTTYPE dy = p1[1] - p0[1];
 
-	float ofsX, ofsY;
+	int ofsX, ofsY;
 	DrawEnvOffset(&ofsX, &ofsY);
 
 	memset(vertex, 0, sizeof(GrVertex) * 4);
@@ -490,7 +494,7 @@ void MakeVertexTriangle(GrVertex *vertex, VERTTYPE *p0, VERTTYPE *p1, VERTTYPE *
 	assert(p1);
 	assert(p2);
 
-	float ofsX, ofsY;
+	int ofsX, ofsY;
 	DrawEnvOffset(&ofsX, &ofsY);
 
 	memset(vertex, 0, sizeof(GrVertex) * 3);
@@ -515,7 +519,7 @@ void MakeVertexQuad(GrVertex *vertex, VERTTYPE *p0, VERTTYPE *p1, VERTTYPE *p2, 
 	assert(p2);
 	assert(p3);
 
-	float ofsX, ofsY;
+	int ofsX, ofsY;
 	DrawEnvOffset(&ofsX, &ofsY);
 
 	memset(vertex, 0, sizeof(GrVertex) * 4);
@@ -541,7 +545,7 @@ void MakeVertexRect(GrVertex *vertex, VERTTYPE *p0, s16 w, s16 h)
 {
 	assert(p0);
 
-	float ofsX, ofsY;
+	int ofsX, ofsY;
 	DrawEnvOffset(&ofsX, &ofsY);
 
 	memset(vertex, 0, sizeof(GrVertex) * 4);

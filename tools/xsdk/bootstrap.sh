@@ -17,8 +17,8 @@ fetch() {
     git -C "$DEPS/$name" checkout --detach "$sha"
   fi
 }
-fetch xsdk main 5f6dc726f65f6d171493a3628c2415c03551f27b
-fetch vulkan4xenon main df25dc50e6296d89822626b433f4080db05bccc8
+fetch xsdk main 9e6de98f6b5d737bce0fecd2864edae94bdd2637
+fetch vulkan4xenon main 077b5e2a6e1d2944922e1402c712b5e50bcc3740
 fetch glslang-xenon xenon d2f00185cf5feaa449f6e15c1894fb232b2b6bcd
 (cd "$DEPS/xsdk"; PREFIX="$PREFIX" WORK="$DEPS/toolchain-work" JOBS="$JOBS" bash tools/toolchain/build.sh)
 mkdir -p "$PREFIX/share/ctr360-licenses"

@@ -26,6 +26,7 @@ def main():
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <math.h>
 enum {XV_WIDTH=1280, XV_HEIGHT=720};
 typedef unsigned TextureID;
 typedef uint16_t u16;
@@ -146,7 +147,11 @@ int main(void){
   * outer elements now sit; 4:3 clips to that quarter of the picture. */
  DISPENV display={{0,0,512,216},0};RECT16 quarter={0,0,253,106};
  g_nativeHDWidescreen=1;NativeRenderer_SetupClipMode(&quarter,&display,1);XvDrawTriangles(0,2,0);
- assert(xv.clipEnabled && scissorSeen.offset.x==0 && scissorSeen.extent.width==632 && scissorSeen.extent.height==353);
+ assert(xv.clipEnabled && scissorSeen.offset.x==0 && scissorSeen.extent.width==633 && scissorSeen.extent.height==353);
+ /* Player 2 in 2P, lines 110-216: a truncated top plus a truncated height stopped at row 719, and the level's
+  * background fill showed on the last row (issue #2). Each edge rounds on its own. */
+ {RECT16 lower={0,110,512,106};g_nativeHDWidescreen=1;NativeRenderer_SetupClipMode(&lower,&display,1);XvDrawTriangles(0,2,0);
+  assert(scissorSeen.offset.y==367 && scissorSeen.offset.y+scissorSeen.extent.height==XV_HEIGHT);}
  g_nativeHDWidescreen=0;xvSqueeze=0.75f;NativeRenderer_SetupClipMode(&quarter,&display,1);XvDrawTriangles(0,2,0);
  assert(scissorSeen.offset.x==160 && scissorSeen.extent.width==474);
  printf("PASS: %u actual draw-routing cases; flat/textured/debug, inherited tpage, filter, UI/offscreen, stencil, bounds\n",cases);
@@ -160,7 +165,7 @@ int main(void){
         c = args.out/(name+'.c')
         exe = args.out/name
         c.write_text(text)
-        subprocess.run(['cc','-std=c17',header,str(c),'-o',str(exe)],check=True)
+        subprocess.run(['cc','-std=c17',header,str(c),'-lm','-o',str(exe)],check=True)
         return subprocess.run([str(exe.resolve())],capture_output=True,text=True)
     result = run(harness, 'draw-routing')
     if result.returncode:

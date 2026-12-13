@@ -55,7 +55,7 @@ python3 "$ROOT/tools/xsdk/test_dither_work.py" --xsdk "$XSDK" --bundle "$OUT/ctr
 python3 "$ROOT/tools/xsdk/test_vertex_shader.py" --xsdk "$XSDK" --bundle "$OUT/ctr_shaders.c"
 CC="$XSDK_TOOLCHAIN/bin/powerpc-xsdk-elf-gcc"
 GEN="$ROOT/build-xsdk/gen"
-FLAGS=(-mcpu=cell -fno-pic -std=gnu17 -O2 -g -fno-strict-aliasing -fwrapv -mcheck-fpr-alignment -ffunction-sections -fdata-sections
+FLAGS=(-mcpu=cell -fno-pic -std=gnu17 -O2 -g -fno-strict-aliasing -fwrapv -mcheck-fpr-alignment -ffunction-sections -fdata-sections -fno-branch-count-reg
   -DCTR_NATIVE -D_XBOX -DCTR_XSDK -I. -I"$XSDK/include" -I"$XSDK/src" -I"$VULKAN4XENON/include"
   -I"$VULKAN4XENON/third_party/vulkan-headers/include" -I"$GEN/platform/xsdk/compat"
   -I"$GEN/platform/xbox360/sdl_shim" -I"$GEN/include" -I"$GEN")

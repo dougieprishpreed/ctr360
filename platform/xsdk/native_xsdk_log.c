@@ -88,6 +88,10 @@ void Platform_FreezeTrace(const char *fmt,...)
 }
 void Platform_WatchStage(const char *stage) { xsdkWatchStage=stage; if(xsdkFreezeClose) XsdkFreezeLine("stage %s",stage); }
 void Platform_WatchTick(const void *tick) { xsdkWatchTick=tick; }
+/* For the fault handler (native_xsdk_fault.c). */
+const char *Platform_WatchStageName(void) { return xsdkWatchStage; }
+const void *Platform_WatchTickAddress(void) { return xsdkWatchTick; }
+unsigned Platform_WatchBeatCount(void) { return xsdkWatchBeat; }
 void Platform_WatchBeat(void)
 {
     xsdkWatchBeat++;

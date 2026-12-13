@@ -219,7 +219,13 @@ internal void NativeInput_ResetSnapshot(s32 slot)
 {
 	struct PlatformInputPadSnapshot *snapshot = &s_controllers[slot].snapshot;
 
-	snapshot->connected = (u8)(slot == 0);
+	/* Each pad starts the frame unplugged; NativeInput_ApplyController plugs in
+	 * the ones XInput reports. Slot 0 used to stay plugged in, as the PC
+	 * port's keyboard needs, so a pad that lost power or was pulled out
+	 * still read as connected with nothing pressed: the race went on, and
+	 * the original's pause and "CONTROLLER 1 IS UNPLUGGED!" never came
+	 * (issue #3). The console has no keyboard. */
+	snapshot->connected = 0;
 	snapshot->status = snapshot->connected ? 0 : NATIVE_INPUT_PAD_DISCONNECT;
 	snapshot->id = snapshot->connected ? NATIVE_INPUT_PAD_DIGITAL : NATIVE_INPUT_PAD_DISCONNECT;
 	NativeInput_SetSnapshotButtons(snapshot, 0xffff);

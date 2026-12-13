@@ -706,9 +706,14 @@ void NativeRenderer_SetupClipMode(const RECT16 *clip,const DISPENV *display,int 
      * squeezed, and its clip with it. */
     float sx=xv.squeezed && !xv.ui && g_nativeHDWidescreen?0.75f:xvSqueeze;
     float dw=display->disp.w>0?display->disp.w:1,dh=display->disp.h>0?display->disp.h:1;
-    int left=(int)((((clip->x-display->disp.x)/dw-0.5f)*sx+0.5f)*XV_WIDTH);
-    int top=(int)((clip->y-display->disp.y)/dh*XV_HEIGHT);
-    int right=left+(int)(clip->w/dw*XV_WIDTH*sx),bottom=top+(int)(clip->h/dh*XV_HEIGHT);
+    /* Each edge rounds on its own. A height truncated on top of a truncated
+     * top left player 2's view a row short of the screen's bottom (216 lines
+     * to 720): the level's background fill showed there as a coloured line
+     * (issue #2). */
+    float x0=(clip->x-display->disp.x)/dw,y0=(clip->y-display->disp.y)/dh;
+    int left=(int)lroundf(((x0-0.5f)*sx+0.5f)*XV_WIDTH);
+    int right=(int)lroundf(((x0+clip->w/dw-0.5f)*sx+0.5f)*XV_WIDTH);
+    int top=(int)lroundf(y0*XV_HEIGHT),bottom=(int)lroundf((y0+clip->h/dh)*XV_HEIGHT);
     if(left<0)left=0;if(top<0)top=0;if(right>XV_WIDTH)right=XV_WIDTH;if(bottom>XV_HEIGHT)bottom=XV_HEIGHT;
     xv.scissor=(VkRect2D){{left,top},{right>left?(unsigned)(right-left):0,bottom>top?(unsigned)(bottom-top):0}};
 }

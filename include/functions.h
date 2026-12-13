@@ -316,6 +316,10 @@ void *LIST_GetNextItem(struct Item *I);
 
 void LOAD_AppendQueue(struct BigHeader *bigfile, int type, int fileIndex, void *destinationPtr, void (*callback)(struct LoadQueueSlot *));
 int LOAD_DriverMPK(struct BigHeader *bigfile, int levelLOD, void (*callback)(struct LoadQueueSlot *));
+/* Driver model slot i: data.driverModelExtras, then (CTR Unlimited) the slots past it. */
+union DriverModelExtraSlot *LOAD_DriverModelExtraSlot(int i);
+/* How many driver model slots the game fills and searches (3, or 8 under CTR Unlimited). */
+int LOAD_DriverModelExtraCount(void);
 void LOAD_Hub_Main(struct BigHeader *bigfilePtr);
 void LOAD_Hub_ReadFile(struct BigHeader *bigfile, int levID, int packID);
 void LIST_Init(struct LinkedList *L, struct Item *item, int itemSize, int numItems);
@@ -678,6 +682,9 @@ void UI_DrawSpeedNeedle(s16 posX, s16 posY, struct Driver *driver);
 void UI_JumpMeter_Draw(s16 posX, s16 posY, struct Driver *driver);
 void UI_JumpMeter_Update(struct Driver *d);
 void UI_DrawSlideMeter(s16 posX, s16 posY, struct Driver *driver);
+#ifdef CTR_NATIVE
+void UI_CtruDrawBoostBar(s16 posX, s16 posY, struct Driver *driver);
+#endif
 u32 UI_VsQuipReadDriver(struct Driver *driver, int offset, int size);
 void UI_VsQuipAssign(struct Driver *driver, struct QuipMeta *meta, struct Driver *bestDriver, int characterID);
 void UI_VsQuipAssignAll(void);

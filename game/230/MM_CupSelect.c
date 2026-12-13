@@ -12,6 +12,141 @@ static inline s32 MM_CupSelect_GetStarY(s16 starIndex, s32 startY)
 	return (s16)startY + starY;
 }
 
+#ifdef CTR_NATIVE
+/* CTR Unlimited's custom cups (ModSDK CustomCups as rebuilt into the mod's overlay 230,
+ * 0x800b1440, called from its cup select): Select opens an editor over the cup beside
+ * the highlighted one; Up/Down pick one of its four races, Left/Right step it through
+ * the 25 track rows (custom tracks included), R1 deals four different random ones. The
+ * cup's tracks change as they are picked. The state lives in the overlay's data
+ * (0x800b3db4, zero-filled), so it starts over each time the main menu loads. */
+static struct
+{
+	s8 choice[GAME_PROGRESS_CUP_COUNT][MM_CUP_TRACK_COUNT];
+	s8 row;
+	u8 open;
+} s_ctruCustomCups;
+
+void MM_CupSelect_CtruResetCustomCups(void)
+{
+	memset(&s_ctruCustomCups, 0, sizeof(s_ctruCustomCups));
+}
+
+static const char *MM_CupSelect_CtruTrackName(int levelID)
+{
+	const char *name = CTRU_TrackName(levelID);
+	return (name != NULL) ? name : GAME_LANGUAGE_STRINGS[LNG_DINGO_CANYON + levelID];
+}
+
+static void MM_CupSelect_CtruCustomCups(void)
+{
+	enum
+	{
+		CTRU_CUP_TRACK_ROWS = MM_TRACK_SELECT_ARCADE_TRACK_COUNT + MM_TRACK_SELECT_BATTLE_TRACK_COUNT,
+	};
+	static RECT windowText = {0x40, 0, 0x180, 0x50};
+	static RECT windowSel[GAME_PROGRESS_CUP_COUNT] = {{0x100, 0x25, 0xc0, 0x4e}, {0x20, 0x25, 0xc0, 0x4e}, {0x100, 0x79, 0xc0, 0x4e}, {0x20, 0x79, 0xc0, 0x4e}};
+	int cup = (s16)MM_MENU_CUP_SELECT.rowSelected;
+	u32 tap;
+	s8 *choice;
+	struct TransitionMeta *beside;
+	int x;
+	int y;
+	int i;
+
+	DecalFont_DrawLine("PRESS SELECT FOR CUSTOM CUPS", 0x100, 4, FONT_SMALL, JUSTIFY_CENTER | ORANGE);
+
+	tap = (u32)sdata->gGamepads->gamepad[0].buttonsTapped;
+	if ((tap & BTN_SELECT) != 0)
+	{
+		s_ctruCustomCups.row = 0;
+		s_ctruCustomCups.open = !s_ctruCustomCups.open;
+	}
+
+	if (!s_ctruCustomCups.open || ((u32)cup >= GAME_PROGRESS_CUP_COUNT))
+	{
+		return;
+	}
+
+	/* keep the D-pad from moving the cup cursor */
+	sdata->AnyPlayerTap &= ~(BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT);
+	sdata->buttonTapPerPlayer[0] &= ~(u32)(BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT);
+
+	if ((tap & BTN_UP) != 0)
+	{
+		s_ctruCustomCups.row--;
+	}
+	if ((tap & BTN_DOWN) != 0)
+	{
+		s_ctruCustomCups.row++;
+	}
+	s_ctruCustomCups.row &= 3;
+
+	choice = &s_ctruCustomCups.choice[cup][0];
+	if ((tap & BTN_LEFT) != 0)
+	{
+		choice[s_ctruCustomCups.row]--;
+	}
+	if ((tap & BTN_RIGHT) != 0)
+	{
+		choice[s_ctruCustomCups.row]++;
+	}
+	choice[s_ctruCustomCups.row] = (choice[s_ctruCustomCups.row] < 0) ? (CTRU_CUP_TRACK_ROWS - 1) : (choice[s_ctruCustomCups.row] % CTRU_CUP_TRACK_ROWS);
+
+	if ((tap & BTN_R1) != 0)
+	{
+		for (i = 0; i < MM_CUP_TRACK_COUNT;)
+		{
+			int id;
+			int j;
+
+			MixRNG_Scramble();
+			id = (int)(((sdata->randomNumber >> 8) + (Timer_GetTime_Total() & 0xf)) % CTRU_CUP_TRACK_ROWS);
+
+			/* no repeats among the ones dealt so far (the row being dealt counts too) */
+			for (j = 0; j <= i; j++)
+			{
+				if (choice[j] == id)
+				{
+					break;
+				}
+			}
+			if (j <= i)
+			{
+				continue;
+			}
+
+			choice[i] = (s8)id;
+			i++;
+		}
+	}
+
+	/* the window sits over the cup beside this one */
+	beside = &MM_CUP_TRANSITIONS[cup ^ 1];
+	x = (((cup & 1) == 0) ? MM_CUP_SELECT_COLUMN_WIDTH : 0) + beside->currX;
+	y = ((cup ^ 1) >> 1) * 0x54 + beside->currY;
+	windowSel[cup].x = (s16)(x + 0x48);
+	windowSel[cup].y = (s16)(y + 0x25);
+
+	DecalFont_DrawLine("-", x + 0x50, y + 0x30 + s_ctruCustomCups.row * 0x10, FONT_SMALL, ORANGE);
+
+	for (i = 0; i < MM_CUP_TRACK_COUNT; i++)
+	{
+		const struct MainMenu_LevelRow *row = &D230.arcadeTracks[choice[i]];
+
+		MM_ARCADE_CUPS[cup].CupTrack[i].trackID = row->levID;
+		MM_ARCADE_CUPS[cup].CupTrack[i].iconID = row->videoThumbnail;
+		DecalFont_DrawLine((char *)MM_CupSelect_CtruTrackName(row->levID), x + 0x60, y + 0x30 + i * 0x10, FONT_SMALL, ORANGE);
+	}
+
+	windowText.y = (cup < 2) ? 0x79 : 0x25;
+	DecalFont_DrawLine("USE D-PAD TO CUSTOMIZE CUP", 0x100, windowText.y + 0x18, FONT_SMALL, JUSTIFY_CENTER | PERIWINKLE);
+	DecalFont_DrawLine("PRESS R1 TO RANDOMIZE", 0x100, windowText.y + 0x30, FONT_SMALL, JUSTIFY_CENTER | PERIWINKLE);
+
+	RECTMENU_DrawInnerRect(&windowSel[cup], 1, GAME_TRACKER->backBuffer->otMem.uiOT);
+	RECTMENU_DrawInnerRect(&windowText, 1, GAME_TRACKER->backBuffer->otMem.uiOT);
+}
+#endif
+
 void MM_CupSelect_Init(void)
 {
 	// reset transition data
@@ -116,6 +251,13 @@ void MM_CupSelect_MenuProc(struct RectMenu *menu)
 		break;
 	}
 	}
+
+#ifdef CTR_NATIVE
+	if (g_ctrUnlimited && (MM_CUP_TRANSITION_STATE != EXITING_MENU))
+	{
+		MM_CupSelect_CtruCustomCups();
+	}
+#endif
 
 	{
 		struct TransitionMeta *cupTransitions;

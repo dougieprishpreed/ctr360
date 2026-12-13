@@ -71,6 +71,50 @@ void CS_Garage_ZoomOut(s16 zoomState)
 	}
 }
 
+#ifdef CTR_NATIVE
+/* CTR Unlimited (ModSDK USE_OXIDE, its overlay 233 at 0x800b8218): on Crash's
+ * slot, L1/R1 swap in any unlocked secret character, kept in the garage's
+ * unused frame counter. [characterID - 8] = the unlock bit. */
+static const u8 s_ctruGarageUnlockFlags[8] = {0x0a, 0x08, 0x07, 0x09, 0x05, 0x06, 0x0b, 0x0c};
+
+static s16 CS_Garage_CtruNext(int curr, int dir)
+{
+	do
+	{
+		curr = (curr + dir) & 0xf;
+	} while ((curr >= 8) && ((GAME_PROGRESS.unlocks[0] & (1u << s_ctruGarageUnlockFlags[curr - 8])) == 0));
+	return (s16)curr;
+}
+
+/* the character the garage shows and the confirm takes */
+static s16 CS_Garage_CtruShown(void)
+{
+	if ((CS_GARAGE_CURRENT == 0) && (gGarage.numFramesCurr_GarageMove == 0) && ((GAME_PROGRESS.unlocks[0] & 0x1fe0) != 0))
+	{
+		if ((sdata->AnyPlayerTap & BTN_L1) == BTN_L1)
+		{
+			CS_GARAGE_UNUSED_FRAMES = CS_Garage_CtruNext(CS_GARAGE_UNUSED_FRAMES, -1);
+		}
+		else if ((sdata->AnyPlayerTap & BTN_R1) == BTN_R1)
+		{
+			CS_GARAGE_UNUSED_FRAMES = CS_Garage_CtruNext(CS_GARAGE_UNUSED_FRAMES, 1);
+		}
+		DecalFont_DrawLine("PRESS L1 OR R1 TO SWAP", 0x100, 0xc8, FONT_SMALL, (JUSTIFY_CENTER | ORANGE));
+		return CS_GARAGE_UNUSED_FRAMES;
+	}
+	return CS_GARAGE_CHARACTERS[CS_GARAGE_CURRENT];
+}
+
+static void CS_Garage_CtruConfirm(void)
+{
+	if (g_ctrUnlimited && (GAME_CHARACTER_IDS[0] == 0))
+	{
+		GAME_CHARACTER_IDS[0] = CS_GARAGE_UNUSED_FRAMES;
+		sdata->advProgress.characterID = GAME_CHARACTER_IDS[0];
+	}
+}
+#endif
+
 void CS_Garage_MenuProc(struct RectMenu *menu)
 {
 	s32 garageFrames;
@@ -105,6 +149,12 @@ void CS_Garage_MenuProc(struct RectMenu *menu)
 	s16 pathFlags;
 	s32 zoom;
 	(void)menu;
+#ifdef CTR_NATIVE
+	s16 ctruShown = g_ctrUnlimited ? CS_Garage_CtruShown() : CS_GARAGE_CHARACTERS[CS_GARAGE_CURRENT];
+#define CS_GARAGE_SHOWN_CHARACTER ctruShown
+#else
+#define CS_GARAGE_SHOWN_CHARACTER CS_GARAGE_CHARACTERS[CS_GARAGE_CURRENT]
+#endif
 
 	GAME_TRACKER->cameraDC[0].cameraMode = CAMERA_MODE_FREECAM;
 
@@ -112,6 +162,9 @@ void CS_Garage_MenuProc(struct RectMenu *menu)
 	if (CS_GARAGE_MOVE_FRAME == 0)
 	{
 		// Retain the unused garage-frame counter.
+#ifdef CTR_NATIVE
+		if (!g_ctrUnlimited) // the mod keeps its swap choice here
+#endif
 		CS_GARAGE_UNUSED_FRAMES++;
 
 		// Animate each bar toward the selected engine class.
@@ -119,6 +172,9 @@ void CS_Garage_MenuProc(struct RectMenu *menu)
 			s16 *selectedID;
 			const void *selectedBase = CS_GARAGE_CHARACTERS;
 			selectedID = (s16 *)((const u8 *)selectedBase + CS_GARAGE_CURRENT * 2);
+#ifdef CTR_NATIVE
+			selectedID = &ctruShown;
+#endif
 			for (i = 0; i < 3; i++)
 			{
 				const void *targetBase = CS_GARAGE_STAT_TARGETS;
@@ -136,11 +192,11 @@ void CS_Garage_MenuProc(struct RectMenu *menu)
 			}
 		}
 
-		if ((GAME_CHARACTER_METADATA[CS_GARAGE_CHARACTERS[CS_GARAGE_CURRENT]].name_LNG_long != LNG_TINY_TIGER) &&
+		if ((GAME_CHARACTER_METADATA[CS_GARAGE_SHOWN_CHARACTER].name_LNG_long != LNG_TINY_TIGER) &&
 
 		    (statNamePosX = 383,
 
-		     GAME_CHARACTER_METADATA[CS_GARAGE_CHARACTERS[CS_GARAGE_CURRENT]].name_LNG_long != LNG_PURA_FULL))
+		     GAME_CHARACTER_METADATA[CS_GARAGE_SHOWN_CHARACTER].name_LNG_long != LNG_PURA_FULL))
 		{
 			classNamePosX = 384;
 			statBarPosX = 393;
@@ -156,7 +212,7 @@ void CS_Garage_MenuProc(struct RectMenu *menu)
 		DecalFont_DrawLine(GAME_LANGUAGE_STRINGS[LNG_ACCEL], statNamePosX, GARAGE_STAT_NAME_ACCEL_Y, FONT_BIG, JUSTIFY_RIGHT | LIME_GREEN);
 		DecalFont_DrawLine(GAME_LANGUAGE_STRINGS[LNG_TURN], statNamePosX, GARAGE_STAT_NAME_TURN_Y, FONT_BIG, JUSTIFY_RIGHT | BLUE);
 
-		engineID = GAME_CHARACTER_METADATA[CS_GARAGE_CHARACTERS[CS_GARAGE_CURRENT]].engineID;
+		engineID = GAME_CHARACTER_METADATA[CS_GARAGE_SHOWN_CHARACTER].engineID;
 		if (engineID == 3)
 		{
 			classStringIndex = 0;
@@ -287,7 +343,7 @@ void CS_Garage_MenuProc(struct RectMenu *menu)
 		// Draw 2D Menu rectangle background
 		RECTMENU_DrawInnerRect(&r, 4, GAME_TRACKER->backBuffer->otMem.uiOT);
 
-		DecalFont_DrawLine(GAME_LANGUAGE_STRINGS[GAME_CHARACTER_METADATA[CS_GARAGE_CHARACTERS[CS_GARAGE_CURRENT]].name_LNG_long], GARAGE_CHARACTER_NAME_X,
+		DecalFont_DrawLine(GAME_LANGUAGE_STRINGS[GAME_CHARACTER_METADATA[CS_GARAGE_SHOWN_CHARACTER].name_LNG_long], GARAGE_CHARACTER_NAME_X,
 		                   GARAGE_CHARACTER_NAME_Y, FONT_BIG, JUSTIFY_CENTER | ORANGE);
 		arrowColor = ORANGE;
 		if ((CS_FRAME_COUNTER_LOW & 4) == 0)
@@ -295,7 +351,7 @@ void CS_Garage_MenuProc(struct RectMenu *menu)
 			arrowColor = RED;
 		}
 		nameLen =
-		    (s16)DecalFont_GetLineWidth(GAME_LANGUAGE_STRINGS[GAME_CHARACTER_METADATA[CS_GARAGE_CHARACTERS[CS_GARAGE_CURRENT]].name_LNG_long], FONT_BIG) / 2;
+		    (s16)DecalFont_GetLineWidth(GAME_LANGUAGE_STRINGS[GAME_CHARACTER_METADATA[CS_GARAGE_SHOWN_CHARACTER].name_LNG_long], FONT_BIG) / 2;
 		CS_DECALHUD_ARROW_2D((ICONGROUP_GETICONS(GAME_TRACKER->iconGroup[4]))[GARAGE_CHARACTER_ARROW_ICON_INDEX], GARAGE_CHARACTER_ARROW_LEFT_BASE_X - nameLen,
 		                     GARAGE_CHARACTER_ARROW_Y, &GAME_TRACKER->backBuffer->primMem, GAME_TRACKER->pushBuffer_UI.ptrOT,
 		                     ((Color *)CS_COLOR_POINTERS[arrowColor])[0], ((Color *)CS_COLOR_POINTERS[arrowColor])[1],
@@ -371,6 +427,9 @@ void CS_Garage_MenuProc(struct RectMenu *menu)
 						sdata->advProgress.characterID = character;
 						GAME_CHARACTER_IDS[0] = character;
 					}
+#ifdef CTR_NATIVE
+					CS_Garage_CtruConfirm();
+#endif
 
 					SubmitName_RestoreName(0);
 					OtherFX_Play(1, 1);
@@ -440,6 +499,9 @@ update_garage_camera:
 				sdata->advProgress.characterID = character;
 				GAME_CHARACTER_IDS[0] = character;
 			}
+#ifdef CTR_NATIVE
+			CS_Garage_CtruConfirm();
+#endif
 
 			SubmitName_RestoreName(0);
 			OtherFX_Play(1, 1);

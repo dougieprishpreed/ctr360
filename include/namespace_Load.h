@@ -113,6 +113,8 @@ enum LoadCharacterConstants
 {
 	LOAD_CHARACTER_ID_COUNT = 8,
 	LOAD_DRIVER_MODEL_EXTRA_COUNT = 3,
+	/* CTR Unlimited (ModSDK USE_DRIVERLOD): a high-detail model for 7 racers, searched in 8 slots. */
+	LOAD_CTRU_DRIVER_MODEL_EXTRA_COUNT = 8,
 	LOAD_MED_LOD_DRIVER_MODEL_EXTRA_COUNT = 2,
 	LOAD_2P_AI_SET_RACER_COUNT = 4,
 	LOAD_2P_AI_SET_COUNT = 7,
@@ -157,7 +159,10 @@ enum LoadHubConstants
 
 enum LoadQueueConstants
 {
-	LOAD_QUEUE_SLOT_COUNT = 8,
+	/* Retail queues at most 8 loads; CTR Unlimited (ModSDK USE_BIGQUEUE) queues 8 driver
+	 * loads at once on top of what is pending, so the storage has room for 16. */
+	LOAD_QUEUE_RETAIL_SLOT_COUNT = 8,
+	LOAD_QUEUE_SLOT_COUNT = 16,
 	LOAD_QUEUE_FIRST_PENDING_SLOT = 1,
 	LOAD_QUEUE_VRAM_CALLBACK_DELAY_FRAMES = 3,
 };

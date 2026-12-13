@@ -45,6 +45,21 @@ extern unsigned char g_ctrUnlimitedStagePlayers;
 const char *CTRU_TrackName(int levelID);
 struct Level;
 void CTRU_OnLevelLoaded(struct Level *level);
+/* CTR Unlimited's game-mode menu and modes (game/CTRU/CTRU_Modes.c). */
+struct GameTracker;
+void CTRU_ModesFrame(void);
+void CTRU_UnlockOxide(void);
+void CTRU_MirrorOT(struct GameTracker *gGT);
+void CTRU_ModeMenuOpenFromTrackSelect(void);
+int CTRU_ModeMenuIsOpenFromTrackSelect(void);
+int CTRU_ModeMenuTrackSelectPoll(void);
+void CTRU_ModeMenuOpenFromNewLoad(void);
+int CTRU_ModeMenuNewLoadPoll(void);
+void MM_MenuFlow_CtruStartTitleExit(void);
+int MM_MenuFlow_CtruTitleShown(void);
+extern unsigned char g_ctruRetroFueled, g_ctruNVerted, g_ctruItemChaos, g_ctruBossChallenge;
+extern short g_ctruBotDifficulty;
+extern unsigned char g_ctruBotDifficultyPatched;
 int Platform_PollInput(void);
 
 #if defined(CTR_NATIVE)

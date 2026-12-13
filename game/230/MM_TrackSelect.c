@@ -620,6 +620,22 @@ void MM_TrackSelect_MenuProc(struct RectMenu *menu)
 #endif
 		currTrack = menuView->rowSelected;
 		MM_TRACK_SEL_BACKUP = currTrack;
+#ifdef CTR_NATIVE
+		/* CTR Unlimited: X/O in its game-mode menu, opened by this screen's
+		 * confirm, finishes that confirm (0x80700470). */
+		if (g_ctrUnlimited && CTRU_ModeMenuTrackSelectPoll())
+		{
+			if ((GAME_TRACKER->gameMode1 & (TIME_TRIAL | BATTLE_MODE)) == 0)
+			{
+				MM_TRACK_LAP_BOX_OPEN = MM_TRACK_TRANSITION_STATE;
+			}
+			else
+			{
+				MM_TRACK_TRANSITION_START_AFTER_EXIT = MM_TRACK_TRANSITION_STATE;
+				MM_TRACK_TRANSITION_STATE = EXITING_MENU;
+			}
+		}
+#endif
 		// Ignore navigation while the selected row is still moving.
 		if (trackChangeValue == 0)
 		{
@@ -641,6 +657,13 @@ void MM_TrackSelect_MenuProc(struct RectMenu *menu)
 					CTR_PSX_KEEP_VALUE(inputMask);
 					inputMask = MM_TRACK_SELECT_INPUT;
 					buttonTap = MM_GAME_BUTTON_TAPS[0];
+#ifdef CTR_NATIVE
+					/* CTR Unlimited: no track input while its game-mode menu is open */
+					if (g_ctrUnlimited && CTRU_ModeMenuIsOpenFromTrackSelect())
+					{
+						buttonTap = 0;
+					}
+#endif
 					{
 						u32 downPressed = buttonTap & BTN_DOWN;
 						if ((buttonTap & inputMask) != 0)
@@ -695,6 +718,14 @@ void MM_TrackSelect_MenuProc(struct RectMenu *menu)
 								else if ((buttonTap & MM_TRACK_SELECT_INPUT_CONFIRM) != 0)
 								{
 									OtherFX_Play(1, 1);
+#ifdef CTR_NATIVE
+									/* CTR Unlimited opens its game-mode menu first (0x80700410) */
+									if (g_ctrUnlimited)
+									{
+										CTRU_ModeMenuOpenFromTrackSelect();
+										break;
+									}
+#endif
 									{
 										u32 gameMode = GAME_TRACKER->gameMode1;
 										if ((gameMode & BATTLE_MODE) != 0)

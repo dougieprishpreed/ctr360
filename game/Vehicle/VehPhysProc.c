@@ -149,6 +149,9 @@ void VehPhysProc_Driving_PhysLinear(struct Thread *thread, struct Driver *driver
 	struct GamepadBuffer *ptrgamepad;
 	u32 cross;
 	u32 square;
+#ifdef CTR_NATIVE
+	int ctruKeepReserves;
+#endif
 
 	int msPerFrameNeg;
 	int msPerFrame;
@@ -967,12 +970,22 @@ ClearJumpButtonHeld:
 CheckJumpDone:
 	CTR_PSX_OBSERVE_VALUE(buttonsHeld);
 	CTR_PSX_LOAD_WORD(approximateSpeedRaw, square);
+#ifdef CTR_NATIVE
+	// CTR Unlimited's Retro Fueled (its PhysLinear, 0x8006181c): braking with
+	// Down held, or during a landing boost, keeps the reserves (the U-turn)
+	ctruKeepReserves = g_ctrUnlimited && g_ctruRetroFueled && (approximateSpeedRaw != 0) &&
+	                   (((ptrgamepad->buttonsHeldCurrFrame & BTN_DOWN) != 0) || (driver->jump_LandingBoost != 0));
+#endif
 	if (
 	    // If you are holding Square
 	    (approximateSpeedRaw != 0) &&
 
 	    // if you're not on any turbo pad
-	    ((driver->stepFlagSet & COLL_STEP_TRIGGER_TURBO_PAD_MASK) == 0))
+	    ((driver->stepFlagSet & COLL_STEP_TRIGGER_TURBO_PAD_MASK) == 0)
+#ifdef CTR_NATIVE
+	    && !ctruKeepReserves
+#endif
+	)
 	{
 		// Set Reserves to zero
 		driver->reserves = 0;
@@ -1040,6 +1053,12 @@ CheckJumpDone:
 		}
 		approximateSpeedRaw = VEH_PHYS_PROC_ASSUMED_CROSS_BUTTON;
 		CTR_PSX_KEEP_VALUE(approximateSpeedRaw);
+#ifdef CTR_NATIVE
+		if (ctruKeepReserves && (cross == 0))
+		{
+			approximateSpeedRaw = 0;
+		}
+#endif
 
 		// Assume you're holding Cross, because
 		// you have Reserves and you aren't slowing down

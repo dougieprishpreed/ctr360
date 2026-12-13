@@ -58,6 +58,8 @@ void CTRU_OnLevelLoaded(struct Level *level)
 	{
 		CTRU_SpreadStartGrid(level);
 	}
+
+	CTRU_ModesOnLevelLoaded(level);
 }
 
 /* HOOKSC.BIN's data the port reads from the player's image: the custom tracks'

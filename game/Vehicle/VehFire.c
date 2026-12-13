@@ -316,7 +316,9 @@ void VehFire_Increment(struct Driver *driverArg, int reservesArg, u32 typeArg, i
 	        // Current speed cap is greater than 0x1000
 	        // AND
 	        // You are not on a super turbo pad
-	        (int)driver->const_SacredFireSpeed < (int)driver->fireSpeedCap && ((driver->stepFlagSet & COLL_STEP_TRIGGER_SUPER_TURBO_PAD) == 0)))
+	        (int)driver->const_SacredFireSpeed < (int)driver->fireSpeedCap && ((driver->stepFlagSet & COLL_STEP_TRIGGER_SUPER_TURBO_PAD) == 0) &&
+	        // CTR Unlimited's Retro Fueled keeps the bigger fire
+	        !(g_ctrUnlimited && g_ctruRetroFueled)))
 
 	{
 		driver->fireSpeedCap = (s16)newFireSpeedCap;

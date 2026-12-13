@@ -1873,6 +1873,29 @@ void VehPhysGeneral_SetHeldItem(struct Driver *driver)
 	{
 		s8 bossFails = GAME_ADV_PROGRESS.timesLostBossRace[GAME_TRACKER->bossID];
 
+#ifdef CTR_NATIVE
+		// CTR Unlimited's Item Chaos (its SetHeldItem, 0x80060f0c) replaces the
+		// boss race's item limits
+		if (g_ctrUnlimited && g_ctruItemChaos)
+		{
+			if (driver->heldItemID == HELD_ITEM_CLOCK)
+			{
+				driver->heldItemID = HELD_ITEM_MISSILE_3X;
+			}
+			if (driver->driverRank == 1)
+			{
+				if ((u8)(driver->heldItemID - HELD_ITEM_TNT) < 2)
+				{
+					driver->heldItemID = HELD_ITEM_MASK;
+				}
+			}
+			else if ((driver->driverRank == 0) && (driver->heldItemID == HELD_ITEM_TURBO))
+			{
+				driver->heldItemID = HELD_ITEM_SHIELD;
+			}
+		}
+		else
+#endif
 		if (bossFails < ITEMSET_BOSS_LOSSES_REPLACE_MASK_CLOCK_WARPBALL)
 		{
 			// Replace Clock, Mask,  with 3 Missiles

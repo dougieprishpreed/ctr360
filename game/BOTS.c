@@ -231,6 +231,13 @@ void BOTS_Adv_AdjustDifficulty(void)
 		if ((gameMode2 & CHEAT_SUPERHARD) != 0)
 		{
 			currDifficulty = BOTS_DIFFICULTY_SUPERHARD;
+#ifdef CTR_NATIVE
+			// CTR Unlimited's Difficulty row patches this constant (0x80012658)
+			if (g_ctrUnlimited)
+			{
+				currDifficulty = (u16)g_ctruBotDifficulty;
+			}
+#endif
 		}
 
 		cupDifficulty = (s16)((u16)gGT->arcadeDifficulty + BOTS_DIFFICULTY_CUP_OFFSET);
@@ -263,6 +270,13 @@ void BOTS_Adv_AdjustDifficulty(void)
 		}
 
 		currDifficulty = maxDifficulty - lostModifier;
+#ifdef CTR_NATIVE
+		// CTR Unlimited's Difficulty row (0x800126b8, 0x80012728) without the cheat
+		if (g_ctrUnlimited && g_ctruBotDifficultyPatched && ((gameMode2 & CHEAT_ADV) == 0))
+		{
+			currDifficulty = g_ctruBotDifficulty;
+		}
+#endif
 		cupDifficulty = (s16)(currDifficulty + BOTS_DIFFICULTY_CUP_OFFSET);
 	}
 	else if ((gameMode1 & ADVENTURE_BOSS) != 0)
@@ -278,6 +292,13 @@ void BOTS_Adv_AdjustDifficulty(void)
 		}
 
 		currDifficulty = maxDifficulty - lostModifier;
+#ifdef CTR_NATIVE
+		// CTR Unlimited's Difficulty row, doubled for bosses (0x800127b0)
+		if (g_ctrUnlimited && g_ctruBotDifficultyPatched && ((gameMode2 & CHEAT_ADV) == 0))
+		{
+			currDifficulty = g_ctruBotDifficulty * 2;
+		}
+#endif
 	}
 	else
 	{
@@ -299,6 +320,13 @@ void BOTS_Adv_AdjustDifficulty(void)
 		}
 
 		currDifficulty = maxDifficulty - lostModifier;
+#ifdef CTR_NATIVE
+		// CTR Unlimited's Difficulty row (0x80012844)
+		if (g_ctrUnlimited && g_ctruBotDifficultyPatched && ((gameMode2 & CHEAT_ADV) == 0))
+		{
+			currDifficulty = g_ctruBotDifficulty;
+		}
+#endif
 	}
 
 	if ((s16)currDifficulty < 0)

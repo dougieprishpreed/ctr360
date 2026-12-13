@@ -7,9 +7,27 @@ void UI_DrawSpeedNeedle(s16 posX, s16 posY, struct Driver *driver)
 	int speed = driver->speedometerNeedleValue;
 	int minAngle, maxAngle;
 	int accelSpeedInt = FP8_INT(driver->const_AccelSpeed_ClassStat);
+#ifdef CTR_NATIVE
+	/* CTR Unlimited's needle (0x80050504) is OnlineCTR's: the kart's real
+	 * ground speed on a scale to 100, with the number drawn below. */
+	if (g_ctrUnlimited)
+	{
+		maxScale = 100;
+		if (driver->kartState != KS_ENGINE_REVVING)
+		{
+			speed = MATH_FastSqrt((u32)(driver->xSpeed * driver->xSpeed + driver->zSpeed * driver->zSpeed), 0);
+		}
+	}
+#endif
 	if (driver->const_AccelSpeed_ClassStat < speed)
 	{
 		maxAngle = ANG(157.5);
+#ifdef CTR_NATIVE
+		if (g_ctrUnlimited)
+		{
+			maxAngle = ANG(67.5);
+		}
+#endif
 		minAngle = ANG(213.75);
 		minScale = (accelSpeedInt * 108000) / 64000;
 	}
@@ -117,7 +135,33 @@ void UI_DrawSpeedNeedle(s16 posX, s16 posY, struct Driver *driver)
 	p->v[0].pos.y = posY + (yLen + needleCenterY);
 
 	AddPrimitive(p, sdata->gGT->pushBuffer_UI.ptrOT);
+
+#ifdef CTR_NATIVE
+	if (g_ctrUnlimited)
+	{
+		char speedText[16];
+		sprintf(speedText, "%d", FP8_INT(speed));
+		DecalFont_DrawLine(speedText, posX + 60, posY + 46, FONT_SMALL, 0xe);
+	}
+#endif
 }
+
+#ifdef CTR_NATIVE
+/* CTR Unlimited's speedometer face (OnlineCTR's, 0x80052b30): wider, with
+ * eleven bands. The mod squeezes it by 3/4 for its 16:9 picture; the port's
+ * HUD keeps 4:3 proportions, so these are ModSDK's 4:3 values. */
+static const Color s_ctruSpeedBGColors[11] = {
+    {.r = 0x00, .g = 0xb5, .b = 0x00}, {.r = 0x00, .g = 0xb5, .b = 0x00}, {.r = 0x00, .g = 0xb5, .b = 0x00}, {.r = 0xdb, .g = 0xb5, .b = 0x00},
+    {.r = 0xdb, .g = 0x00, .b = 0x00}, {.r = 0xdb, .g = 0x00, .b = 0x00}, {.r = 0xdb, .g = 0x00, .b = 0x00}, {.r = 0xd8, .g = 0x00, .b = 0xcb},
+    {.r = 0xa4, .g = 0x21, .b = 0xff}, {.r = 0xa4, .g = 0x21, .b = 0xff}, {.r = 0x18, .g = 0x18, .b = 0xf3},
+};
+static const Point s_ctruSpeedBGPoints[22] = {
+    {.x = -65, .y = 16},  {.x = -54, .y = 13},  {.x = -70, .y = 0},  {.x = -58, .y = 0},   {.x = -65, .y = -16}, {.x = -54, .y = -13},
+    {.x = -50, .y = -29}, {.x = -42, .y = -24}, {.x = -25, .y = -39}, {.x = -21, .y = -32}, {.x = 0, .y = -42},   {.x = 0, .y = -35},
+    {.x = 25, .y = -39},  {.x = 21, .y = -32},  {.x = 50, .y = -29},  {.x = 42, .y = -24},  {.x = 65, .y = -16},  {.x = 54, .y = -13},
+    {.x = 70, .y = 0},    {.x = 58, .y = 0},    {.x = 65, .y = 16},   {.x = 54, .y = 13},
+};
+#endif
 
 const Color DrawSpeedBG_Colors[7] = {
     [0] = {.r = 0x00, .g = 0xb5, .b = 0x00}, [1] = {.r = 0x00, .g = 0xb5, .b = 0x00}, [2] = {.r = 0x00, .g = 0xb5, .b = 0x00},
@@ -130,8 +174,19 @@ void UI_DrawSpeedBG(void)
 	Point *vertexes = (Point *)&data.speedometerBG_vertData[0];
 	Point *vertexesExtLine = (Point *)&data.speedometerBG_vertData[1];
 	int pointCount = sizeof(data.speedometerBG_vertData) / (sizeof(Point) * 2);
-	const s16 xOffset = 480;
+	s16 xOffset = 480;
 	const s16 yOffset = 190;
+	const Color *bandColors = DrawSpeedBG_Colors;
+#ifdef CTR_NATIVE
+	if (g_ctrUnlimited)
+	{
+		vertexes = (Point *)s_ctruSpeedBGPoints;
+		vertexesExtLine = (Point *)s_ctruSpeedBGPoints;
+		pointCount = 22;
+		xOffset = 453;
+		bandColors = s_ctruSpeedBGColors;
+	}
+#endif
 
 	/* Draw the horizontal lines - they're a bit wider than the speedometer width */
 	for (int i = 0; i < pointCount; i += 2)
@@ -169,8 +224,8 @@ void UI_DrawSpeedBG(void)
 #else
 		const PrimCode primCode = {.kind.poly = {.renderCode = RenderCode_Polygon, .gouraud = 1, .quad = 1}};
 #endif
-		ColorCode colorBottom = DrawSpeedBG_Colors[colorIndex];
-		ColorCode colorTop = DrawSpeedBG_Colors[colorIndex + 1];
+		ColorCode colorBottom = bandColors[colorIndex];
+		ColorCode colorTop = bandColors[colorIndex + 1];
 		colorBottom.code = primCode;
 		colorTop.code = primCode;
 		++colorIndex;

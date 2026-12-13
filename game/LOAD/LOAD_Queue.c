@@ -13,7 +13,8 @@ static void LOAD_TraceDemoQueue(const char *step)
 
 void LOAD_AppendQueue(struct BigHeader *bigfile, int type, int fileIndex, void *destinationPtr, void (*callback)(struct LoadQueueSlot *))
 {
-	if (sdata->queueLength >= LOAD_QUEUE_SLOT_COUNT)
+	/* CTR Unlimited has no limit (USE_BIGQUEUE); the storage holds 16. */
+	if (sdata->queueLength >= (g_ctrUnlimited ? LOAD_QUEUE_SLOT_COUNT : LOAD_QUEUE_RETAIL_SLOT_COUNT))
 	{
 		return;
 	}

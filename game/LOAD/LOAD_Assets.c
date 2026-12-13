@@ -77,6 +77,120 @@ void LOAD_Robots1P(int characterID)
 
 static void (*const LOAD_DriverMPK_SetPointer)(struct LoadQueueSlot *) = LOAD_QUEUE_CALLBACK_SET_POINTER;
 
+/* CTR Unlimited fills driver model slots 3-6 too: the PS1 runs on over the podium model
+ * words after data.driverModelExtras (cleared with them at stage 4); here they are apart. */
+static DriverModelExtraSlot s_ctruDriverModelExtras[LOAD_CTRU_DRIVER_MODEL_EXTRA_COUNT - LOAD_DRIVER_MODEL_EXTRA_COUNT];
+
+union DriverModelExtraSlot *LOAD_DriverModelExtraSlot(int i)
+{
+	return (i < LOAD_DRIVER_MODEL_EXTRA_COUNT) ? &data.driverModelExtras[i] : &s_ctruDriverModelExtras[i - LOAD_DRIVER_MODEL_EXTRA_COUNT];
+}
+
+int LOAD_DriverModelExtraCount(void)
+{
+	return g_ctrUnlimited ? LOAD_CTRU_DRIVER_MODEL_EXTRA_COUNT : LOAD_DRIVER_MODEL_EXTRA_COUNT;
+}
+
+/* CTR Unlimited (ModSDK highLOD_DriverMPK, the mod's 0x800322fc): the high-detail model of
+ * each racer but the last, then the last racer's Time Trial pack (its high model and the
+ * shared driver data). */
+static void LOAD_CtruHighLodDriverMPK(struct BigHeader *bigfile, int numDrivers, void (*callback)(struct LoadQueueSlot *))
+{
+	int i;
+
+	for (i = 0; i < numDrivers - 1; i++)
+	{
+		LOAD_AppendQueue(bigfile, LT_GETADDR, BI_RACERMODELHI + data.characterIDs[i], &LOAD_DriverModelExtraSlot(i)->fileBase, LOAD_DriverMPK_SetPointer);
+	}
+
+	LOAD_AppendQueue(bigfile, LT_GETADDR, BI_TIMETRIALPACK + data.characterIDs[i], NULL, callback);
+}
+
+/* LOAD_Robots2P's choice of AI set without queueing its pack: -1 if every set clashes. */
+static int LOAD_Robots2P_ChooseSet(int p1, int p2)
+{
+	for (int setIndex = 0; setIndex < LOAD_2P_AI_SET_COUNT; setIndex++)
+	{
+		const u8 *robotSet = data.characterIDs_2P_AIs[setIndex];
+		int racerIndex;
+
+		for (racerIndex = 0; racerIndex < LOAD_2P_AI_SET_RACER_COUNT; racerIndex++)
+		{
+			if ((robotSet[racerIndex] == p1) || (robotSet[racerIndex] == p2))
+			{
+				break;
+			}
+		}
+
+		if (racerIndex == LOAD_2P_AI_SET_RACER_COUNT)
+		{
+			data.characterIDs[2] = robotSet[0];
+			data.characterIDs[3] = robotSet[1];
+			data.characterIDs[4] = robotSet[2];
+			data.characterIDs[5] = robotSet[3];
+			return setIndex;
+		}
+	}
+
+	return -1;
+}
+
+/* CTR Unlimited's rebuilt LOAD_DriverMPK (0x800323c8; ModSDK with USE_DRIVERLOD and
+ * USE_OXIDE): every racer is drawn with its high-detail model. */
+static int LOAD_CtruDriverMPK(struct BigHeader *bigfile, int levelLOD, void (*callback)(struct LoadQueueSlot *))
+{
+	struct GameTracker *gGT = sdata->gGT;
+	u32 gameMode1 = gGT->gameMode1;
+
+	if ((u32)(levelLOD - LOAD_LEVEL_LOD_3P) < LOAD_LEVEL_LOD_3P4P_COUNT)
+	{
+		LOAD_CtruHighLodDriverMPK(bigfile, levelLOD, callback);
+		return sdata->ptrMPK;
+	}
+
+	if (gGT->levelID == MAIN_MENU_LEVEL)
+	{
+		/* Oxide's model for character select */
+		LOAD_AppendQueue(bigfile, LT_GETADDR, BI_RACERMODELHI + NITROS_OXIDE, &data.driverModelExtras[0].fileBase, LOAD_DriverMPK_SetPointer);
+	}
+	else if (gGT->levelID == ADVENTURE_GARAGE)
+	{
+		/* Oxide's adventure pack is too big for the garage */
+		data.characterIDs[0] = CRASH_BANDICOOT;
+	}
+	else if (((gameMode1 & (GAME_CUTSCENE | ADVENTURE_ARENA | MAIN_MENU)) == 0) && ((gGT->gameMode2 & CREDITS) == 0))
+	{
+		if ((gameMode1 & (ADVENTURE_BOSS | RELIC_RACE | TIME_TRIAL)) != 0)
+		{
+			LOAD_CtruHighLodDriverMPK(bigfile, 2, callback);
+		}
+		else if (((gameMode1 & ADVENTURE_CUP) != 0) && (gGT->cup.cupID == 4))
+		{
+			data.characterIDs[1] = RIPPER_ROO;
+			data.characterIDs[2] = PAPU_PAPU;
+			data.characterIDs[3] = KOMODO_JOE;
+			data.characterIDs[4] = PINSTRIPE;
+			LOAD_CtruHighLodDriverMPK(bigfile, 5, callback);
+		}
+		else if (levelLOD == LOAD_LEVEL_LOD_1P)
+		{
+			LOAD_Robots1P(data.characterIDs[0]);
+			LOAD_CtruHighLodDriverMPK(bigfile, 8, callback);
+		}
+		else
+		{
+			LOAD_Robots2P_ChooseSet(data.characterIDs[0], data.characterIDs[1]);
+			LOAD_CtruHighLodDriverMPK(bigfile, 6, callback);
+		}
+
+		return sdata->ptrMPK;
+	}
+
+	/* adventure pack when only the MPK's text is needed */
+	LOAD_AppendQueue(bigfile, LT_GETADDR, BI_ADVENTUREPACK + data.characterIDs[0], NULL, callback);
+	return sdata->ptrMPK;
+}
+
 int LOAD_DriverMPK(struct BigHeader *bigfile, int levelLOD, void (*callback)(struct LoadQueueSlot *))
 {
 	int i;
@@ -86,6 +200,11 @@ int LOAD_DriverMPK(struct BigHeader *bigfile, int levelLOD, void (*callback)(str
 	gameMode1 = gGT->gameMode1;
 
 	int lastFileIndexMPK;
+
+	if (g_ctrUnlimited)
+	{
+		return LOAD_CtruDriverMPK(bigfile, levelLOD, callback);
+	}
 
 	// 3P/4P
 	if ((u32)(levelLOD - LOAD_LEVEL_LOD_3P) < LOAD_LEVEL_LOD_3P4P_COUNT)

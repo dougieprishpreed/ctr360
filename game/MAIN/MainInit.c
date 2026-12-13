@@ -379,7 +379,11 @@ void MainInit_Drivers(struct GameTracker *gGT)
 		for (int i = numPlyrCurrGame; i < numDrivers; i++)
 		{
 			// spawn an AI at this character index
-			BOTS_Driver_Init(i);
+			// (CTR Unlimited's N-Verted races without them)
+			if (!(g_ctrUnlimited && g_ctruNVerted))
+			{
+				BOTS_Driver_Init(i);
+			}
 		}
 	}
 

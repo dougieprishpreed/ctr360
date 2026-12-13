@@ -28,6 +28,7 @@ enum
 	MM_CHARACTER_SELECT_LAYOUT_2P_LIMITED = 5,
 	MM_CHARACTER_SELECT_TITLE_TRANSITION_INDEX = 15,
 	MM_CHARACTER_SELECT_DRIVER_WINDOW_TRANSITION_FIRST = 0x10,
+	MM_CHARACTER_SELECT_CTRU_OXIDE_ICON = 0xf,
 	MM_CHARACTER_SELECT_3P_TITLE_X = 0x9c,
 	MM_CHARACTER_SELECT_3P_SELECT_Y = 0x14,
 	MM_CHARACTER_SELECT_3P_CHARACTER_Y = 0x26,
@@ -65,6 +66,100 @@ enum
 	MM_CHARACTER_SELECT_COLOR_PULSE_SCALE_SHIFT = 7,
 	MM_CHARACTER_SELECT_COLOR_PULSE_FP_SHIFT = 0xc,
 };
+
+#ifdef CTR_NATIVE
+/* CTR Unlimited is built with ModSDK's USE_OXIDE: a 16th icon, Oxide, in every
+ * layout (its overlay's tables at 0x800af4d8, identical to ModSDK's
+ * MM_Oxide_IconArrays.c). Oxide's icon has no transition slot of its own (slot
+ * 15 is the title), so it moves with Fake Crash's. */
+static struct CharacterSelectMeta s_ctruCsm1P2P[0x10] = {
+    {128, 96, {0, 4, 8, 1}, 0, 0xffff},
+    {192, 96, {1, 5, 0, 2}, 1, 0xffff},
+    {256, 96, {2, 6, 1, 3}, 2, 0xffff},
+    {320, 96, {3, 7, 2, 9}, 3, 0xffff},
+    {128, 135, {0, 12, 10, 5}, 4, 0xffff},
+    {192, 135, {1, 13, 4, 6}, 5, 0xffff},
+    {256, 135, {2, 14, 5, 7}, 6, 0xffff},
+    {320, 135, {3, 15, 6, 11}, 7, 0xffff},
+    {64, 96, {8, 10, 8, 0}, 12, 0x5},
+    {384, 96, {9, 11, 3, 9}, 8, 0xa},
+    {64, 135, {8, 10, 10, 4}, 10, 0x7},
+    {384, 135, {9, 15, 7, 11}, 9, 0x8},
+    {128, 174, {4, 12, 12, 13}, 11, 0x9},
+    {192, 174, {5, 13, 12, 14}, 13, 0x6},
+    {256, 174, {6, 14, 13, 15}, 14, 0xb},
+    {320, 174, {7, 15, 14, 11}, 15, 0x0},
+};
+static struct CharacterSelectMeta s_ctruCsm3P[0x10] = {
+    {32, 71, {12, 4, 0, 1}, 0, 0xffff},
+    {96, 71, {13, 5, 0, 2}, 1, 0xffff},
+    {160, 71, {14, 6, 1, 3}, 2, 0xffff},
+    {224, 71, {15, 7, 2, 3}, 3, 0xffff},
+    {32, 110, {0, 8, 4, 5}, 4, 0xffff},
+    {96, 110, {1, 9, 4, 6}, 5, 0xffff},
+    {160, 110, {2, 10, 5, 7}, 6, 0xffff},
+    {224, 110, {3, 11, 6, 7}, 7, 0xffff},
+    {32, 149, {4, 8, 8, 9}, 12, 0x5},
+    {96, 149, {5, 9, 8, 10}, 8, 0xa},
+    {160, 149, {6, 10, 9, 11}, 10, 0x7},
+    {224, 149, {7, 11, 10, 11}, 9, 0x8},
+    {32, 32, {12, 0, 12, 13}, 11, 0x9},
+    {96, 32, {13, 1, 12, 14}, 13, 0x6},
+    {160, 32, {14, 2, 13, 15}, 14, 0xb},
+    {224, 32, {15, 3, 14, 15}, 15, 0x0},
+};
+static struct CharacterSelectMeta s_ctruCsm4P[0x10] = {
+    {128, 71, {0, 4, 10, 1}, 0, 0xffff},
+    {192, 71, {14, 5, 0, 2}, 1, 0xffff},
+    {256, 71, {15, 6, 1, 3}, 2, 0xffff},
+    {320, 71, {3, 7, 2, 11}, 3, 0xffff},
+    {128, 110, {0, 4, 12, 5}, 4, 0xffff},
+    {192, 110, {1, 8, 4, 6}, 5, 0xffff},
+    {256, 110, {2, 9, 5, 7}, 6, 0xffff},
+    {320, 110, {3, 7, 6, 13}, 7, 0xffff},
+    {192, 149, {5, 8, 8, 9}, 12, 0x5},
+    {256, 149, {6, 9, 8, 9}, 14, 0xb},
+    {64, 71, {10, 12, 10, 0}, 10, 0x7},
+    {384, 71, {11, 13, 3, 11}, 9, 0x8},
+    {64, 110, {10, 12, 12, 4}, 11, 0x9},
+    {384, 110, {11, 13, 7, 13}, 8, 0xa},
+    {192, 32, {14, 1, 14, 15}, 13, 0x6},
+    {256, 32, {15, 2, 14, 15}, 15, 0x0},
+};
+static struct CharacterSelectMeta s_ctruCsm1P2PLimited[0x10] = {
+    {128, 128, {0, 4, 8, 1}, 0, 0xffff},
+    {192, 128, {1, 5, 0, 2}, 1, 0xffff},
+    {256, 128, {2, 6, 1, 3}, 2, 0xffff},
+    {320, 128, {3, 7, 2, 9}, 3, 0xffff},
+    {128, 167, {0, 12, 10, 5}, 4, 0xffff},
+    {192, 167, {1, 13, 4, 6}, 5, 0xffff},
+    {256, 167, {2, 14, 5, 7}, 6, 0xffff},
+    {320, 167, {3, 14, 6, 11}, 7, 0xffff},
+    {64, 128, {8, 10, 8, 0}, 12, 0x5},
+    {384, 128, {9, 11, 3, 9}, 8, 0xa},
+    {64, 167, {8, 10, 10, 4}, 10, 0x7},
+    {384, 167, {9, 11, 7, 11}, 9, 0x8},
+    {160, 206, {4, 12, 12, 13}, 11, 0x9},
+    {224, 206, {5, 13, 12, 14}, 13, 0x6},
+    {288, 206, {6, 14, 13, 14}, 14, 0xb},
+    {0, 0, {0, 0, 0, 0}, 15, 0xc},
+};
+
+static struct CharacterSelectMeta *const s_ctruCsmByLayout[6] = {s_ctruCsm1P2P, s_ctruCsm1P2P, s_ctruCsm3P, s_ctruCsm4P, s_ctruCsm1P2PLimited, s_ctruCsm1P2PLimited};
+
+static int MM_Characters_IconCount(void)
+{
+	return g_ctrUnlimited ? 0x10 : MM_CHARACTER_SELECT_ICON_COUNT;
+}
+
+static int MM_Characters_IconTransition(int icon)
+{
+	return (g_ctrUnlimited && (icon == MM_CHARACTER_SELECT_CTRU_OXIDE_ICON)) ? FAKE_CRASH : icon;
+}
+#else
+#define MM_Characters_IconCount() MM_CHARACTER_SELECT_ICON_COUNT
+#define MM_Characters_IconTransition(icon) (icon)
+#endif
 
 // NOTE(aalhendi): These local seams reproduce the few instructions whose
 // register choices GCC 2.8.1 cannot express through C alone. Native builds
@@ -456,6 +551,21 @@ LAB_Characters_DrawWindows_Loop:
 	driverInst->animIndex = 0;
 
 	model = MM_Characters_GetModelByName(characterMetadata[(int)*currCharacterID].name_Debug);
+#ifdef CTR_NATIVE
+	/* CTR Unlimited: Oxide's menu model is the one loaded into the first extra
+	 * slot, and he has no wheels (ModSDK USE_OXIDE) */
+	if (g_ctrUnlimited)
+	{
+		if (*currCharacterID == NITROS_OXIDE)
+		{
+			model = LOAD_DriverModelExtraSlot(0)->model;
+		}
+		if (GAME_TRACKER->drivers[indexOrSlideFactor] != NULL)
+		{
+			GAME_TRACKER->drivers[indexOrSlideFactor]->wheelSize = (*currCharacterID == NITROS_OXIDE) ? 0 : 0xccc;
+		}
+	}
+#endif
 
 	// set modelPtr in Instance
 	driverInst->model = model;
@@ -591,6 +701,23 @@ void MM_Characters_SetMenuLayout(void)
 	iconIndex = MM_CHARACTER_SELECT_EXPANSION_ICON_FIRST;
 	progress = &GAME_PROGRESS;
 	meta1P2P = MM_CHARACTER_SELECT_META_1P2P;
+#ifdef CTR_NATIVE
+	if (g_ctrUnlimited)
+	{
+		struct Model *oxide = LOAD_DriverModelExtraSlot(0)->model;
+		meta1P2P = s_ctruCsm1P2P;
+
+		/* Oxide's racing model, shrunk to 5/8 for the menu (ModSDK
+		 * MM_Characters_SetMenuLayout under USE_OXIDE) */
+		if ((oxide != NULL) && (GAME_TRACKER->levelID == MAIN_MENU_LEVEL))
+		{
+			oxide->headers[0].scale.x = 0x896;
+			oxide->headers[0].scale.y = 0x809;
+			oxide->headers[0].scale.z = 0xadc;
+			oxide->headers[0].ptrAnimations[0] = oxide->headers[0].ptrAnimations[1];
+		}
+	}
+#endif
 
 	layoutIndex = GAME_TRACKER->numPlyrNextGame - 1;
 
@@ -599,7 +726,7 @@ void MM_Characters_SetMenuLayout(void)
 
 	// Loop through bottom characters,
 	// if any are unlocked, use expanded
-	for (; iconIndex < MM_CHARACTER_SELECT_ICON_COUNT; iconIndex++)
+	for (; iconIndex < MM_Characters_IconCount(); iconIndex++)
 	{
 		unlocked = meta1P2P[iconIndex].unlockFlags;
 		unlockWord = (u32 *)((u32)((unlocked >> 5) * sizeof(*unlockWord)) + (u32)progress);
@@ -626,6 +753,12 @@ void MM_Characters_SetMenuLayout(void)
 
 	MM_ACTIVE_CHARACTER_SELECT_WINDOW_POS = MM_CHARACTER_SELECT_WINDOW_POS_BY_LAYOUT[layoutIndex];
 	MM_ACTIVE_CHARACTER_SELECT_META = MM_CHARACTER_SELECT_META_BY_LAYOUT[layoutIndex];
+#ifdef CTR_NATIVE
+	if (g_ctrUnlimited)
+	{
+		MM_ACTIVE_CHARACTER_SELECT_META = s_ctruCsmByLayout[layoutIndex];
+	}
+#endif
 
 	MM_CHARACTER_SELECT_WINDOW_WIDTH = MM_CHARACTER_SELECT_LAYOUT_WINDOW_W[layoutIndex];
 	MM_CHARACTER_SELECT_WINDOW_HEIGHT = MM_CHARACTER_SELECT_LAYOUT_WINDOW_H[layoutIndex];
@@ -733,7 +866,7 @@ void MM_Characters_RestoreIDs(void)
 
 	MM_Characters_SetMenuLayout();
 
-	for (iconIndex = 0; iconIndex < MM_CHARACTER_SELECT_ICON_COUNT; iconIndex++)
+	for (iconIndex = 0; iconIndex < MM_Characters_IconCount(); iconIndex++)
 	{
 		// would not need this if CSM was sorted
 		// by order of character ID
@@ -1259,7 +1392,7 @@ dontDrawSelectCharacter:
 
 		// transition of each icon
 		currentIconTransitionBase = MM_CHARACTER_SELECT_TRANSITION_META;
-		currentIconTransitionOffset = candidateIconIndex * sizeof(*currentIconTransition);
+		currentIconTransitionOffset = MM_Characters_IconTransition(candidateIconIndex) * sizeof(*currentIconTransition);
 		currentIconTransition = (struct TransitionMeta *)(currentIconTransitionOffset + (u32)currentIconTransitionBase);
 
 		// NOTE(aalhendi): Three observations retain GCC 2.8.1's retail pre-draw schedule.
@@ -1302,7 +1435,7 @@ outerPlayerLoopComplete:
 		iconMetaTail = &preInputCharacterMeta->posY;
 
 		// loop through character icons
-		for (playerIndex = 0; playerIndex < MM_CHARACTER_SELECT_ICON_COUNT; playerIndex++, iconMetaTail += 6, preInputCharacterMeta++)
+		for (playerIndex = 0; playerIndex < MM_Characters_IconCount(); playerIndex++, iconMetaTail += 6, preInputCharacterMeta++)
 		{
 			s16 unlockRequirement;
 
@@ -1338,7 +1471,7 @@ outerPlayerLoopComplete:
 					}
 				}
 
-				iconTransitionIndex = playerIndex;
+				iconTransitionIndex = MM_Characters_IconTransition(playerIndex);
 				iconWork = (s16)iconTransitionIndex;
 				iconCharacterMetadata = (struct MetaDataCHAR *)MM_CHARACTER_SELECT_TRANSITION_POINTER_PAGE_VALUE;
 				CTR_PSX_FORGET_VALUE(iconCharacterMetadata);
@@ -1431,10 +1564,10 @@ outerPlayerLoopComplete:
 				animatedColor.g = MM_Characters_ScaleColor(animatedColor.g);
 				animatedColor.b = MM_Characters_ScaleColor(animatedColor.b);
 
-				drawRect.x = MM_CHARACTER_SELECT_TRANSITION_META[playerIcon].currX + preInputCharacterMeta->posX + MM_CHARACTER_SELECT_HIGHLIGHT_OFFSET_X;
+				drawRect.x = MM_CHARACTER_SELECT_TRANSITION_META[MM_Characters_IconTransition(playerIcon)].currX + preInputCharacterMeta->posX + MM_CHARACTER_SELECT_HIGHLIGHT_OFFSET_X;
 				highlightRect = &drawRect;
 				CTR_PSX_OBSERVE_VALUE(highlightRect);
-				highlightTransitionY = (u16)MM_CHARACTER_SELECT_TRANSITION_META[playerIcon].currY;
+				highlightTransitionY = (u16)MM_CHARACTER_SELECT_TRANSITION_META[MM_Characters_IconTransition(playerIcon)].currY;
 				highlightMetadataY = (u16)preInputCharacterMeta->posY;
 				CTR_PSX_OBSERVE_VALUE(highlightTransitionY);
 				CTR_PSX_OBSERVE_VALUE(highlightMetadataY);
@@ -1526,7 +1659,7 @@ outerPlayerLoopComplete:
 	preInputCharacterMeta = MM_ACTIVE_CHARACTER_SELECT_META;
 
 	// loop through all icons
-	for (; playerIndex < MM_CHARACTER_SELECT_ICON_COUNT; playerIndex++, preInputCharacterMeta++)
+	for (; playerIndex < MM_Characters_IconCount(); playerIndex++, preInputCharacterMeta++)
 	{
 		RECT iconRect;
 		s16 unlockRequirement;
@@ -1543,8 +1676,8 @@ outerPlayerLoopComplete:
 		    // also the variable written by cheats
 		    CHECK_ADV_BIT(GAME_PROGRESS.unlocks, unlockRequirement))
 		{
-			iconRect.x = MM_CHARACTER_SELECT_TRANSITION_META[playerIndex].currX + preInputCharacterMeta->posX;
-			iconRect.y = MM_CHARACTER_SELECT_TRANSITION_META[playerIndex].currY + (s16)iconMetaTail[0];
+			iconRect.x = MM_CHARACTER_SELECT_TRANSITION_META[MM_Characters_IconTransition(playerIndex)].currX + preInputCharacterMeta->posX;
+			iconRect.y = MM_CHARACTER_SELECT_TRANSITION_META[MM_Characters_IconTransition(playerIndex)].currY + (s16)iconMetaTail[0];
 			iconRect.w = MM_CHARACTER_SELECT_ICON_RECT_W;
 			iconRect.h = MM_CHARACTER_SELECT_ICON_RECT_H;
 

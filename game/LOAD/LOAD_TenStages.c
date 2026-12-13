@@ -238,6 +238,20 @@ int LOAD_TenStages(struct GameTracker *gGT, int loadingStage, struct BigHeader *
 			return loadingStage;
 		}
 
+#ifdef CTR_NATIVE
+		/* CTR Unlimited's Boss Challenge (its LOAD_TenStages, 0x80032bc8): a 1P
+		 * Arcade or Adventure race becomes a boss race against the track's owner. */
+		if (g_ctrUnlimited && g_ctruBossChallenge)
+		{
+			gGT->gameMode1 &= ~ADVENTURE_BOSS;
+			if (((gGT->gameMode2 & (LEV_SWAP | CREDITS)) == 0) && ((gGT->gameMode1 & (GAME_CUTSCENE | MAIN_MENU)) == 0) &&
+			    (gGT->levelID < NITRO_COURT) && ((gGT->gameMode1 & (ADVENTURE_MODE | ARCADE_MODE)) != 0) && (gGT->numPlyrCurrGame == 1))
+			{
+				gGT->gameMode1 |= ADVENTURE_BOSS;
+				data.characterIDs[1] = data.metaDataLEV[gGT->levelID].characterID_Champion;
+			}
+		}
+#endif
 		if ((gGT->gameMode1 & CRYSTAL_CHALLENGE) != 0)
 		{
 			ovrRegion1 = 0;
@@ -319,6 +333,9 @@ int LOAD_TenStages(struct GameTracker *gGT, int loadingStage, struct BigHeader *
 		// If in main menu (character selection, track selection, any part of it)
 		if ((gGT->gameMode1 & MAIN_MENU) != 0)
 		{
+#ifdef CTR_NATIVE
+			CTRU_UnlockOxide();
+#endif
 			if ((u32)sdata->mainMenuState < len(mainMenuInit))
 			{
 				mainMenuInit[sdata->mainMenuState]();
@@ -330,9 +347,9 @@ int LOAD_TenStages(struct GameTracker *gGT, int loadingStage, struct BigHeader *
 		sdata->ptrMPK = 0;
 
 		// Clear driver extras
-		for (int i = 0; i < LOAD_DRIVER_MODEL_EXTRA_COUNT; i++)
+		for (int i = 0; i < LOAD_DriverModelExtraCount(); i++)
 		{
-			data.driverModelExtras[i].fileBase = NULL;
+			LOAD_DriverModelExtraSlot(i)->fileBase = NULL;
 		}
 
 		// NOTE(aalhendi): Retail gates stage advancement until the driver MPK callback sets ptrMPK.
@@ -394,11 +411,12 @@ int LOAD_TenStages(struct GameTracker *gGT, int loadingStage, struct BigHeader *
 			Cutscene_VolumeRestore();
 		}
 
-		for (int i = 0; i < LOAD_DRIVER_MODEL_EXTRA_COUNT; i++)
+		for (int i = 0; i < LOAD_DriverModelExtraCount(); i++)
 		{
-			if (data.driverModelExtras[i].fileBase != NULL)
+			DriverModelExtraSlot *slot = LOAD_DriverModelExtraSlot(i);
+			if (slot->fileBase != NULL)
 			{
-				data.driverModelExtras[i].model = (struct Model *)((u8 *)data.driverModelExtras[i].fileBase + LOAD_MODEL_FILE_HEADER_BYTES);
+				slot->model = (struct Model *)((u8 *)slot->fileBase + LOAD_MODEL_FILE_HEADER_BYTES);
 			}
 		}
 

@@ -604,6 +604,25 @@ void MM_MenuProc_NewLoad(struct RectMenu *menu)
 
 	row = menu->rowSelected;
 
+#ifdef CTR_NATIVE
+	/* CTR Unlimited (its callback, 0x800acd9c): New or Load opens the game-mode
+	 * menu, whose X/O starts the game (MM_MenuFlow_CtruStartTitleExit). */
+	if (g_ctrUnlimited)
+	{
+		if (CTRU_ModeMenuNewLoadPoll())
+		{
+			return;
+		}
+		if ((row == 0) || (row == 1))
+		{
+			MM_DESIRED_MENU_INDEX = (row == 0) ? MM_EXIT_ROUTE_ADV_NEW : MM_EXIT_ROUTE_ADV_LOAD;
+			CTRU_ModeMenuOpenFromNewLoad();
+			RECTMENU_ClearInput();
+			return;
+		}
+	}
+#endif
+
 	switch (row)
 	{
 	case 0:
@@ -634,6 +653,19 @@ void MM_MenuProc_NewLoad(struct RectMenu *menu)
 		return;
 	}
 }
+
+#ifdef CTR_NATIVE
+void MM_MenuFlow_CtruStartTitleExit(void)
+{
+	MM_TITLE_MENU_STATE = TITLE_MENU_STATE_EXITING;
+}
+
+/* the title menu is up (CTR Unlimited prints its version there) */
+int MM_MenuFlow_CtruTitleShown(void)
+{
+	return MM_TITLE_MENU_STATE == TITLE_MENU_STATE_IN_MENU;
+}
+#endif
 
 struct RectMenu *MM_AdvNewLoad_GetMenuPtr(void)
 {

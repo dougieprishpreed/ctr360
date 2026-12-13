@@ -1362,9 +1362,9 @@ internal void NativeCheckpoint_RelocateDataPointers(const struct NativeCheckpoin
 	{
 		NativeCheckpoint_RelocatePointerSlot(oldHeader, liveHeader, &data.voiceSetPtr[i]);
 	}
-	for (u32 i = 0; i < len(data.driverModelExtras); i++)
+	for (int i = 0; i < LOAD_CTRU_DRIVER_MODEL_EXTRA_COUNT; i++)
 	{
-		NativeCheckpoint_RelocatePointerSlot(oldHeader, liveHeader, &data.driverModelExtras[i].fileBase);
+		NativeCheckpoint_RelocatePointerSlot(oldHeader, liveHeader, &LOAD_DriverModelExtraSlot(i)->fileBase);
 	}
 
 	NativeCheckpoint_RelocatePointerSlot(oldHeader, liveHeader, &data.podiumModel_firstPlace);

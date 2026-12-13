@@ -178,6 +178,28 @@ void UI_RenderFrame_Racing()
 				}
 			}
 
+#ifdef CTR_NATIVE
+			/* CTR Unlimited (its RenderFrame_Racing, 0x800519b0) uses OnlineCTR's 1P
+			 * layout: the speedometer always on, the slide meter moved up and
+			 * left, the jump meter beside it. Its -27 offset is ModSDK's 16:9
+			 * value; the port's 4:3 HUD takes ModSDK's 4:3 value, -19. */
+			if (g_ctrUnlimited)
+			{
+				const int ctruOffset = -19;
+				if (numPlyr < 2)
+				{
+					UI_DrawSpeedNeedle(hudStructPtr[UI_HUD_SLOT_SPEEDOMETER].x + ctruOffset, hudStructPtr[UI_HUD_SLOT_SPEEDOMETER].y, playerStruct);
+					UI_DrawSlideMeter(hudStructPtr[UI_HUD_SLOT_SLIDE_METER].x + ctruOffset - 8, hudStructPtr[UI_HUD_SLOT_SLIDE_METER].y + 3, playerStruct);
+					UI_JumpMeter_Draw(hudStructPtr[UI_HUD_SLOT_SLIDE_METER].x + ctruOffset + 18, hudStructPtr[UI_HUD_SLOT_SLIDE_METER].y - 7, playerStruct);
+					UI_DrawSpeedBG();
+				}
+				if (((playerStruct->actionsFlagSet & ACTION_RACE_FINISHED) == 0) && ((gameMode1 & BATTLE_MODE) == 0))
+				{
+					UI_DrawSlideMeter(hudStructPtr[UI_HUD_SLOT_SLIDE_METER].x + ctruOffset - 8, hudStructPtr[UI_HUD_SLOT_SLIDE_METER].y + 3, playerStruct);
+				}
+			}
+			else
+#endif
 			if (
 			    // numPlyrCurrGame is less than 2 (1P mode)
 			    (numPlyr < 2) &&
@@ -193,7 +215,11 @@ void UI_RenderFrame_Racing()
 			if ((playerStruct->actionsFlagSet & ACTION_RACE_FINISHED) == 0)
 			{
 				// If you're not in Battle Mode
-				if ((gameMode1 & BATTLE_MODE) == 0)
+				if (((gameMode1 & BATTLE_MODE) == 0)
+#ifdef CTR_NATIVE
+				    && !g_ctrUnlimited
+#endif
+				)
 				{
 					// Draw powerslide meter
 					UI_DrawSlideMeter(hudStructPtr[UI_HUD_SLOT_SLIDE_METER].x + offset, hudStructPtr[UI_HUD_SLOT_SLIDE_METER].y, playerStruct);
@@ -751,7 +777,12 @@ void UI_RenderFrame_Racing()
 		if (((numPlyr == 1)
 
 		     // if want to draw map, not speedometer
-		     && (sdata->HudAndDebugFlags & 8) == 0) ||
+		     // (CTR Unlimited draws both, 0x8005253c)
+		     && (((sdata->HudAndDebugFlags & 8) == 0)
+#ifdef CTR_NATIVE
+		         || g_ctrUnlimited
+#endif
+		         )) ||
 
 		    (numPlyr == 3))
 		{
@@ -766,6 +797,13 @@ void UI_RenderFrame_Racing()
 
 			mapPosX = 500;
 			mapPosY = 195;
+#ifdef CTR_NATIVE
+			// CTR Unlimited: the 1P map sits above the speedometer (0x80052594)
+			if (g_ctrUnlimited && (numPlyr == 1))
+			{
+				mapPosY = 145;
+			}
+#endif
 
 			if (numPlyr == 3)
 			{

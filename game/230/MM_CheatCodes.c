@@ -51,6 +51,9 @@ void MM_Cheat_UnlockTropy(void)
 void MM_Cheat_UnlockScrapbook(void)
 {
 	UNLOCK_ADV_BIT(GAME_PROGRESS.unlocks, GAME_UNLOCK_BIT_SCRAPBOOK);
+#ifdef CTR_NATIVE
+	CTRU_UnlockOxide();
+#endif
 	OtherFX_Play(MM_CHEAT_SUCCESS_SFX, 1);
 }
 

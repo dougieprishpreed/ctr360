@@ -344,4 +344,80 @@ void UI_DrawSlideMeter(s16 posX, s16 posY, struct Driver *driver)
 		colorCode = MakeColorCode(UI_SLIDE_METER_EMPTY_R, UI_SLIDE_METER_EMPTY_G, UI_SLIDE_METER_EMPTY_B, primCode);
 		meterLength = barWidth;
 	}
+
+#ifdef CTR_NATIVE
+	/* CTR Unlimited's reserves bar under the slide meter (ModSDK BoostBar,
+	 * the mod's 0x80063fcc) */
+	if (g_ctrUnlimited)
+	{
+		UI_CtruDrawBoostBar(posX, posY + 5, driver);
+	}
+#endif
 }
+
+#ifdef CTR_NATIVE
+/* ModSDK's BoostBar: the seconds of reserves, red under 2 s, yellow under 4,
+ * green, blue when full, purple once they overflow. The mod's 36-pixel bar is
+ * the 16:9 squeeze of ModSDK's 49. */
+void UI_CtruDrawBoostBar(s16 posX, s16 posY, struct Driver *driver)
+{
+	const struct GameTracker *gGT = sdata->gGT;
+	const s16 fullWidth = 49;
+	const s16 fullHeight = 3;
+	s16 meterLength = (s16)((driver->reserves * 0xE) / 0x960);
+	if ((meterLength > fullWidth) || (driver->reserves < 0))
+	{
+		meterLength = fullWidth;
+	}
+
+	RECT box;
+	s16 topY = posY - fullHeight;
+	box.x = posX - fullWidth;
+	box.y = topY;
+	box.w = fullWidth;
+	box.h = fullHeight;
+	Color black = MakeColor(0, 0, 0);
+	CTR_Box_DrawWireBox(&box, &black, gGT->pushBuffer_UI.ptrOT, &gGT->backBuffer->primMem);
+
+	const PrimCode primCode = {.code = 0x28};
+	ColorCode colorCode = MakeColorCode(0xff, 0, 0, primCode);
+	if (driver->reserves < 0)
+	{
+		colorCode = MakeColorCode(0xff, 0, 0xff, primCode);
+	}
+	else if (meterLength == fullWidth)
+	{
+		colorCode = MakeColorCode(0, 0, 0xff, primCode);
+	}
+	else if (driver->reserves >= 0xf00)
+	{
+		colorCode = MakeColorCode(0, 0xff, 0, primCode);
+	}
+	else if (driver->reserves >= 0x780)
+	{
+		colorCode = MakeColorCode(0xff, 0xff, 0, primCode);
+	}
+
+	for (int i = 0; i < 2; i++)
+	{
+		PolyF4 *p;
+		GetPrimMem(p);
+		if (p == nullptr)
+		{
+			return;
+		}
+		p->colorCode = colorCode;
+		p->v[0].pos.x = posX - meterLength;
+		p->v[0].pos.y = topY;
+		p->v[1].pos.x = posX;
+		p->v[1].pos.y = topY;
+		p->v[2].pos.x = posX - meterLength;
+		p->v[2].pos.y = posY;
+		p->v[3].pos.x = posX;
+		p->v[3].pos.y = posY;
+		AddPrimitive(p, gGT->pushBuffer_UI.ptrOT);
+		colorCode = MakeColorCode(0x80, 0x80, 0x80, primCode);
+		meterLength = fullWidth;
+	}
+}
+#endif

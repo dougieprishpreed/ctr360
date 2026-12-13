@@ -919,8 +919,15 @@ struct OVR_230_VideoBSS V230;
 static struct OverlayDATA_230 s_d230InitialState;
 static int s_d230InitialStateReady;
 
+#ifdef CTR_NATIVE
+void MM_CupSelect_CtruResetCustomCups(void);
+#endif
+
 void OVR230_ResetRuntimeState(void)
 {
+#ifdef CTR_NATIVE
+	MM_CupSelect_CtruResetCustomCups();
+#endif
 	if (s_d230InitialStateReady == 0)
 	{
 		s_d230InitialState = D230;

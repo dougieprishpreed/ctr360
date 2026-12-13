@@ -486,6 +486,8 @@ u32 main(void)
 #endif
 #ifdef CTR_NATIVE
 			Platform_WatchStage("render-frame");
+			/* CTR Unlimited's per-frame hook runs here, after GameLogic. */
+			CTRU_ModesFrame();
 #endif
 			MainFrame_RenderFrame(gGT, gGS);
 #if defined(CTR_NATIVE) && defined(CTR_INTERNAL)

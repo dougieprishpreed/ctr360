@@ -599,9 +599,10 @@ struct Model *VehBirth_GetModelByName(char *searchName)
 	i = (s32)(size_t)m;
 	// array to character models loaded,
 	// maximum of 4, used in VS mode
-	for (; i < VEH_EXTRA_DRIVER_MODEL_COUNT; i++)
+	/* CTR Unlimited (USE_DRIVERLOD) searches 8 */
+	for (; i < (g_ctrUnlimited ? LOAD_CTRU_DRIVER_MODEL_EXTRA_COUNT : VEH_EXTRA_DRIVER_MODEL_COUNT); i++)
 	{
-		extraModel = VEH_DRIVER_MODEL_EXTRAS[i].model;
+		extraModel = g_ctrUnlimited ? LOAD_DriverModelExtraSlot(i)->model : VEH_DRIVER_MODEL_EXTRAS[i].model;
 
 		if ((extraModel != NULL) && VEH_BIRTH_MODEL_NAME_EQUALS(extraModel, searchName))
 		{
@@ -700,6 +701,19 @@ void VehBirth_SetConsts(struct Driver *driver)
 			break;
 		}
 	}
+
+#ifdef CTR_NATIVE
+	/* CTR Unlimited's SetConsts (0x80058a60) gives every driver the same four
+	 * speed constants, metaPhys 9-12: the best of the four classes. */
+	if (g_ctrUnlimited)
+	{
+		static const u16 ctruMaxStats[4] = {0x220, 0x480, 0x364c, 0x3c28};
+		for (i = 0; i < 4; i++)
+		{
+			*(VehBirthHalfword *)((u8 *)driver + metaPhysBase[9 + i].offset) = ctruMaxStats[i];
+		}
+	}
+#endif
 }
 
 void VehBirth_EngineAudio_AllPlayers(void)

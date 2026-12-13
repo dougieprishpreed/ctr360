@@ -48,6 +48,7 @@ static void RenderSubmit_DrawNative(struct GameTracker *gGT)
 	PutDispEnv(&gGT->frontBuffer->dispEnv);
 
 	gGT->bool_DrawOTag_InProgress = 1;
+	CTRU_MirrorOT(gGT);
 	DrawOTag(&gGT->pushBuffer[0].ptrOT[0x3ff]);
 }
 #endif

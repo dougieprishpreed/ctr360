@@ -457,6 +457,7 @@ void NativeHD_RenderIntermediate(struct GameTracker *gGT)
         RenderDispEnv_World(gGT);
         PutDrawEnv(&gGT->backBuffer->drawEnv);
         PutDispEnv(&gGT->db[1 - gGT->swapchainIndex].dispEnv);
+        CTRU_MirrorOT(gGT);
         DrawOTag(&gGT->pushBuffer[0].ptrOT[0x3ff]);
         NativeGpu_ReplayHUD();
         if (rootChain != ot[0])

@@ -34,6 +34,9 @@ void Platform_CatchUpVBlanks(void);
  * PC, which reads the disc's own byte order). */
 void Platform_FixLoadedFile(int entry, void *bytes, int length);
 void Platform_PollHostEvents(void);
+/* Nonzero when the disc image is CTR Unlimited (its HOOKSC.BIN is on the disc):
+ * the game then plays as that mod does. Set before the game starts. */
+extern int g_ctrUnlimited;
 int Platform_PollInput(void);
 
 #if defined(CTR_NATIVE)

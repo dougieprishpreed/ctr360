@@ -353,6 +353,8 @@ internal int NativeDiscImage_LoadRoot(void)
 	return 1;
 }
 
+int g_ctrUnlimited;
+
 int NativeDiscImage_Init(const char *assetsDir)
 {
 	char path[NATIVE_DISC_IMAGE_PATH_MAX];
@@ -417,6 +419,13 @@ int NativeDiscImage_Init(const char *assetsDir)
 	}
 
 	s_nativeDiscImageAvailable = 1;
+	{
+		/* CTR Unlimited's patched image carries its hook file, which the retail
+		 * disc has not; nothing else of it is read. */
+		struct NativeDiscImageFile hook;
+		g_ctrUnlimited = NativeDiscImage_FindFile("HOOKSC.BIN", &hook);
+		Platform_Log("[boot] disc is %s\n", g_ctrUnlimited ? "CTR Unlimited" : "the retail game");
+	}
 #if defined(_XBOX)
 	Platform_Log("[boot] disc-ready path=%s root-lba=%u size=%u\n",
 	             s_nativeDiscImagePath, (unsigned)s_nativeDiscImageRoot.lba, (unsigned)s_nativeDiscImageRoot.size);

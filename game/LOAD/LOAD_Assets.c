@@ -236,6 +236,20 @@ void LOAD_LangFile(int bigfilePtr, int lang)
 
 int LOAD_GetBigfileIndex(u32 levelID, int lod, int fileIndexInGroup)
 {
+	if (g_ctrUnlimited)
+	{
+		/* CTR Unlimited draws every split-screen view as a 1P view ("Multiplayer
+		 * Maxed", CTR-ModSDK USE_HIGHMP), so every player count loads the 1P LOD.
+		 * That frees the 3P/4P group of each track; the mod keeps its seven
+		 * custom tracks in the battle arenas' (group 4), and races them under
+		 * the arenas' level IDs outside battle mode. */
+		if (((u32)(levelID - NITRO_COURT) < LOAD_BATTLE_TRACK_COUNT) && ((sdata->gGT->gameMode1 & BATTLE_MODE) == 0))
+		{
+			return BI_BATTLETRACKS + (levelID - NITRO_COURT) * LOAD_TRACK_FILES_PER_LOD_GROUP + 4 + fileIndexInGroup;
+		}
+		lod = 1;
+	}
+
 	if (levelID < NITRO_COURT)
 	{
 		return BI_ARCADETRACKS + levelID * LOAD_TRACK_FILES_PER_LOD_GROUP + sdata->levBigLodIndex[lod - 1] + fileIndexInGroup;

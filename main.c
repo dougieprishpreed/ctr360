@@ -136,6 +136,46 @@ static int NativeArg_IsVersion(const char *arg)
 }
 
 
+#if defined(CTR_INTERNAL) && defined(_WIN32) && !defined(_XBOX)
+
+/* Test builds: a crash names its place as offsets in ctr_native.exe, which the
+ * linker map (build-pc/Release/ctr_native.map) turns into functions: the fault
+ * address, then the stack's words that return into the exe just after a call. */
+static LONG WINAPI PcTest_CrashFilter(EXCEPTION_POINTERS *info)
+{
+	HMODULE exe = GetModuleHandleA(NULL);
+	const unsigned char *base = (const unsigned char *)exe;
+	const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+	uintptr_t lo = (uintptr_t)base + 0x1000, hi = (uintptr_t)base + nt->OptionalHeader.SizeOfImage;
+	const CONTEXT *c = info->ContextRecord;
+	fprintf(stderr, "[crash] code %08lX at exe+%08lX (preferred base 00400000)\n",
+	        (unsigned long)info->ExceptionRecord->ExceptionCode, (unsigned long)(c->Eip - (uintptr_t)base));
+	if (info->ExceptionRecord->NumberParameters >= 2)
+		fprintf(stderr, "[crash] %s %08lX\n", info->ExceptionRecord->ExceptionInformation[0] ? "write to" : "read of",
+		        (unsigned long)info->ExceptionRecord->ExceptionInformation[1]);
+	fprintf(stderr, "[crash] eax %08lX ebx %08lX ecx %08lX edx %08lX esi %08lX edi %08lX ebp %08lX esp %08lX\n",
+	        c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
+	const uintptr_t *sp = (const uintptr_t *)c->Esp;
+	int shown = 0;
+	for (int i = 0; i < 2048 && shown < 24; i++)
+	{
+		MEMORY_BASIC_INFORMATION mbi;
+		if ((i & 1023) == 0 && (!VirtualQuery(sp + i, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT)) break;
+		uintptr_t v = sp[i];
+		if (v < lo + 5 || v >= hi) continue;
+		const unsigned char *r = (const unsigned char *)v;
+		if (r[-5] == 0xE8 || (r[-2] == 0xFF && (r[-1] & 0x38) == 0x10) || (r[-3] == 0xFF && (r[-2] & 0x38) == 0x10) ||
+		    (r[-6] == 0xFF && (r[-5] & 0x38) == 0x10))
+		{
+			fprintf(stderr, "[crash] stack+%04X returns to exe+%08lX\n", i * 4, (unsigned long)(v - (uintptr_t)base));
+			shown++;
+		}
+	}
+	fflush(stderr);
+	return EXCEPTION_EXECUTE_HANDLER;
+}
+#endif
+
 int main(int argc, char *argv[])
 {
 	for (int argIndex = 1; argIndex < argc; argIndex++)
@@ -147,6 +187,9 @@ int main(int argc, char *argv[])
 		}
 	}
 
+#if defined(CTR_INTERNAL) && defined(_WIN32) && !defined(_XBOX)
+	SetUnhandledExceptionFilter(PcTest_CrashFilter);
+#endif
 	printf("[CTR Native] Starting...\n");
 	fflush(stdout);
 

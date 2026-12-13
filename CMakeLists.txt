@@ -108,6 +108,8 @@ if(CTR_NATIVE_MSVC_FRONTEND)
         /wd4310
         /wd5287
     )
+    # A map beside the exe resolves the crash reports of test runs (main.c).
+    target_link_options(ctr_native PRIVATE /MAP)
 else()
     target_compile_options(ctr_native PRIVATE
         -msse

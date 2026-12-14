@@ -8,6 +8,7 @@
 
 
 #include <stdio.h>
+#include <xsdk/display.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -79,6 +80,30 @@
 #define CTR_NATIVE_BUILD_ID "built " __DATE__ " " __TIME__
 #endif
 
+#ifdef XSDK_DISPLAY_HAS_INTERLACE_VARIANT
+/* game:\interlace.txt, a console test hook: how 1280x720 is scaled onto a 1080i
+ * or 480i output (xsdk/display.h, xsdk_display_interlace_variant), one number
+ * such as 0x22. Read before anything opens the display (the disc conversion's
+ * screen, the renderer). Without it the scaling follows the kernel's own there;
+ * progressive outputs never read the setting. */
+static void Xsdk_ReadInterlaceVariant(void)
+{
+	FILE *file = fopen("game:/interlace.txt", "rb");
+	char text[32] = {0};
+	size_t length;
+	unsigned long variant;
+
+	if (file == NULL)
+		return;
+	length = fread(text, 1, sizeof(text) - 1, file);
+	fclose(file);
+	text[length] = 0;
+	variant = strtoul(text, NULL, 0);
+	xsdk_display_interlace_variant((uint32_t)variant);
+	Platform_Log("[display] interlace.txt: interlaced outputs scaled by variant 0x%lX\n", variant);
+}
+#endif
+
 int main(void)
 {
 	const char *basePath = "game:\\";
@@ -86,6 +111,9 @@ int main(void)
 
 	Platform_LogInit("ctr360");
 	Platform_InstallFaultHandler();
+#ifdef XSDK_DISPLAY_HAS_INTERLACE_VARIANT
+	Xsdk_ReadInterlaceVariant();
+#endif
 	Platform_Log("[CTR Native] Starting (xSDK/Vulkan experimental)\n");
 	Platform_Log("[CTR Native] Version: %s (%s)\n", CTR_NATIVE_VERSION, CTR_NATIVE_BUILD_ID);
 	/* GCC preserves the C17 static union initializers. */

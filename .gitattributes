@@ -4,3 +4,4 @@
 /externals/psx-binutils/** -text
 
 /tools/xsdk/*.sh text eol=lf
+/tools/xsdk/patches/*.patch -text

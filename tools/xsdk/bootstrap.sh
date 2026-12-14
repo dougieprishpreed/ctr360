@@ -20,6 +20,10 @@ fetch() {
 fetch xsdk main 9e6de98f6b5d737bce0fecd2864edae94bdd2637
 fetch vulkan4xenon main 077b5e2a6e1d2944922e1402c712b5e50bcc3740
 fetch glslang-xenon xenon d2f00185cf5feaa449f6e15c1894fb232b2b6bcd
+# ctr360's xsdk patches (tools/xsdk/patches: interlaced outputs), on this checkout of its own.
+for p in "$ROOT"/tools/xsdk/patches/xsdk-*.patch; do
+  git -C "$DEPS/xsdk" apply --reverse --check "$p" 2>/dev/null || git -C "$DEPS/xsdk" apply "$p"
+done
 (cd "$DEPS/xsdk"; PREFIX="$PREFIX" WORK="$DEPS/toolchain-work" JOBS="$JOBS" bash tools/toolchain/build.sh)
 mkdir -p "$PREFIX/share/ctr360-licenses"
 cp "$DEPS"/toolchain-work/src/newlib-*/COPYING.NEWLIB "$PREFIX/share/ctr360-licenses/newlib.txt"

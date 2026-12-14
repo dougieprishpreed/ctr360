@@ -11,6 +11,11 @@ JOBS="${JOBS:-1}"
 mkdir -p "$OUT"
 python3 "$ROOT/tools/ctr360/audit_endian_source.py" --report "$OUT/endian-source.json"
 python3 "$ROOT/tools/xsdk/verify_deps.py" "$XSDK" "$VULKAN4XENON"
+# The xsdk patches (tools/xsdk/patches) must be in $XSDK: tools/xsdk/deps.sh makes such a copy locally, bootstrap.sh
+# applies them to its own checkout.
+for p in "$ROOT"/tools/xsdk/patches/xsdk-*.patch; do
+  git -C "$XSDK" apply --reverse --check "$p" 2>/dev/null || { echo "xsdk at $XSDK lacks $(basename "$p"): run tools/xsdk/deps.sh" >&2; exit 1; }
+done
 python3 "$ROOT/tools/xsdk/test_vertex_fetch.py" --xsdk "$XSDK" --vulkan "$VULKAN4XENON"
 python3 "$ROOT/tools/xsdk/test_render_targets.py" --vulkan "$VULKAN4XENON" --out "$OUT/target-tests"
 python3 "$ROOT/tools/xsdk/test_render_memory.py" --vulkan "$VULKAN4XENON" --out "$OUT/memory-tests"

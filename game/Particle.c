@@ -1487,6 +1487,12 @@ struct Particle *Particle_Init(u32 param_1, struct IconGroup *ig, struct Particl
 
 	(void)param_1;
 
+#ifdef CTR_BEHOST
+	{
+		extern int Behost_Dumping(void);
+		if (Behost_Dumping()) Platform_Log("[behost] particle init %.16s by %p\n", ig ? ig->name : "-", __builtin_return_address(0));
+	}
+#endif
 	p = (struct Particle *)LIST_RemoveFront(&gGT->JitPools.particle.free);
 	if (p == NULL)
 	{

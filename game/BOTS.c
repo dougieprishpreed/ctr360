@@ -2747,7 +2747,20 @@ FinishHazardTimerUpdate:
 
 		MATH_MatrixMul(&sdata->rotXYZ, &botInstance->matrix, &sdata->rotXZ);
 
+#ifdef CTR_NATIVE
+		{
+			// data.identity is a compiled initializer with native numeric fields, but MATH_MatrixMul reads
+			// rotation words in the PSX byte image: on the console 0x1000 read as 16 and a blasted bot
+			// shrank to 1/256 while it spun (found by tools/behost on Roo's Tubes).
+			MATRIX identity = data.identity;
+			for (int row = 0; row < 3; row++)
+				for (int col = 0; col < 3; col++)
+					CTR_WriteU16LE(&identity.m[row][col], (u16)data.identity.m[row][col]);
+			MATH_MatrixMul(&botInstance->matrix, &sdata->rotXYZ, &identity);
+		}
+#else
 		MATH_MatrixMul(&botInstance->matrix, &sdata->rotXYZ, &data.identity);
+#endif
 
 		botInstance->matrix.t[1] = CTR_MipsAddLo(botInstance->matrix.t[1], 0x20);
 	}

@@ -408,6 +408,9 @@ void *LOAD_ReadFile_ex(struct BigHeader *bigfile, u32 loadType, int subfileIndex
 	// the returned pointer back into data.currSlot.
 	lqs->ptrDestination = ptrDst;
 	lqs->size_UNUSED = eSize;
+#ifdef CTR_BEHOST
+	Platform_Log("[behost] read file=%d dst=%08x..%08x pack=%d alloc=%d\n", subfileIndex, (unsigned)(u32)ptrDst, (unsigned)(u32)ptrDst + (unsigned)eSize, sdata->gGT ? sdata->gGT->activeMempackIndex : -1, originalDst == NULL);
+#endif
 #endif
 
 	while (1)

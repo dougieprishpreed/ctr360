@@ -81,6 +81,19 @@ void AH_Map_LoadSave_Prim(const SVec2 *vertPos, char *vertCol, void *ot, struct 
 
 	setPolyG4(p);
 
+#ifdef CTR_NATIVE
+	// NOTE(ctr360): Both callers pass compiled native word tables (loadSave_col,
+	// colorQuad) that retail reads as r, g, b bytes. Read the little-endian image.
+	u8 colorBytes[16];
+	for (int k = 0; k < 4; k++)
+	{
+		u32 word;
+		memcpy(&word, vertCol + k * 4, sizeof(word));
+		CTR_WriteU32LE(&colorBytes[k * 4], word);
+	}
+	vertCol = (char *)colorBytes;
+#endif
+
 	p->r0 = vertCol[0];
 	p->g0 = vertCol[1];
 	p->b0 = vertCol[2];
@@ -244,7 +257,23 @@ void AH_Map_HubArrow(s32 inputX, s32 inputY, const SVec2 *positions, char *color
 				}
 			}
 
+#ifdef CTR_NATIVE
+			// NOTE(ctr360): The arrow colours (hubArrowColors, colorTri, fiveArrow_col*,
+			// playerIconAdvMap.vertCol*) are compiled native words; the triangle reads
+			// r, g, b bytes, which only match on little-endian. Pass their byte image.
+			{
+				u8 colorBytes[12];
+				for (int k = 0; k < 3; k++)
+				{
+					u32 word;
+					memcpy(&word, colors + k * 4, sizeof(word));
+					CTR_WriteU32LE(&colorBytes[k * 4], word);
+				}
+				RECTMENU_DrawRwdTriangle(CTR_VECTOR_DATA(&(drawPos[0])), (char *)colorBytes, GAME_TRACKER->pushBuffer_UI.ptrOT, &GAME_TRACKER->backBuffer->primMem);
+			}
+#else
 			RECTMENU_DrawRwdTriangle(CTR_VECTOR_DATA(&(drawPos[0])), colors, GAME_TRACKER->pushBuffer_UI.ptrOT, &GAME_TRACKER->backBuffer->primMem);
+#endif
 
 			colors = (char *)AH_TRIANGLE_COLOR;
 		}

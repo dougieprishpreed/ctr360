@@ -2,6 +2,7 @@
 #define PRIM_H
 
 #include <macros.h>
+#include <string.h>
 
 enum VertexCount
 {
@@ -130,10 +131,15 @@ static inline void ColorCode_SetPacked(ColorCode *color, u32 packed)
 #ifdef CTR_NATIVE
 // NOTE(aalhendi): Native palettes also live in u32 arrays. Copy their bytes into
 // a real Color before passing it by value; a cast alone violates strict aliasing.
+// NOTE(ctr360): Every caller passes data.ptrColor rows, compiled native words, so
+// load the word natively. An LE read swapped them on big-endian: the minimap's
+// character icons, the wumpa digits and the menu arrows and stars took the wrong colour.
 static inline Color ColorCode_Load(const void *packed)
 {
 	Color color;
-	ColorCode_SetPacked(&color, CTR_ReadU32LE(packed));
+	u32 value;
+	memcpy(&value, packed, sizeof(value));
+	ColorCode_SetPacked(&color, value);
 	return color;
 }
 #else

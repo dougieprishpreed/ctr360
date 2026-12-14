@@ -62,8 +62,18 @@ static inline int CtrGpu_PrimFits(const void *cursor, const void *guardEnd, u32 
 	return begin != NULL && end != NULL && begin <= end && bytes <= (u32)(end - begin);
 }
 
+#ifdef CTR_BEHOST
+void Behost_NoteWriter(const void *dst, const void *here, const void *caller); /* tools/behost: packet producers */
+#endif
 static inline void CtrGpu_WriteColorCode(u8 *r, u32 colorCode)
 {
+#ifdef CTR_BEHOST
+	{
+		__label__ bh_here;
+	bh_here:
+		Behost_NoteWriter(r, &&bh_here, __builtin_return_address(0));
+	}
+#endif
 #ifdef CTR_NATIVE
 	r[0] = (u8)colorCode;
 	r[1] = (u8)(colorCode >> 8);

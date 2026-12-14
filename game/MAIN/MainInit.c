@@ -290,10 +290,26 @@ void MainInit_JitPoolsNew(struct GameTracker *gGT)
 		}
 	}
 
+#ifdef CTR_NATIVE
+	{
+		// Twice the largest retail need (garage 1P, 24000 words); see MainDB_GetNativeClipBytes.
+		static u32 s_nativeClipBuffers[2 * 24000];
+		u32 bytes = MainDB_GetNativeClipBytes(gGT->levelID, gGT->numPlyrCurrGame);
+		u32 players = (gGT->numPlyrCurrGame > 0) ? (u32)gGT->numPlyrCurrGame : 1u;
+		if (bytes * players > sizeof(s_nativeClipBuffers))
+			Platform_LogError("[init] clip buffers need %u bytes, have %u\n", (unsigned)(bytes * players), (unsigned)sizeof(s_nativeClipBuffers));
+		for (int i = 0; i < gGT->numPlyrCurrGame; i++)
+		{
+			data.PtrClipBuffer[i] = (bytes * players <= sizeof(s_nativeClipBuffers)) ? (void *)((u8 *)s_nativeClipBuffers + i * bytes)
+			                                                                      : MEMPACK_AllocMem(bytes, NULL);
+		}
+	}
+#else
 	for (int i = 0; i < gGT->numPlyrCurrGame; i++)
 	{
 		data.PtrClipBuffer[i] = MEMPACK_AllocMem(MainDB_GetClipSize(gGT->levelID, gGT->numPlyrCurrGame) << 2, NULL);
 	}
+#endif
 
 	// session 9: the boot freeze lands somewhere after the JitPool inits, which
 	// have no probes of their own - this marker says the pool/clip-buffer tail
@@ -713,7 +729,8 @@ void MainInit_VRAMClear()
 	struct
 	{
 		int a;
-		s16 b1, b2, c, d, e, f;
+		u32 fill; // GPU FILL, black: the PSX command word 0x02000000
+		s16 c, d, e, f;
 	} commands;
 
 	SetDefDrawEnv(&drawEnv, 0, 0, 0x400, 0x200);
@@ -721,8 +738,9 @@ void MainInit_VRAMClear()
 	PutDrawEnv(&drawEnv);
 
 	commands.a = 0x3ffffff;
-	commands.b1 = 0;
-	commands.b2 = 0x200;
+	// One control word, so the opcode is P_TAG.code in either byte order (two s16 halves put it in the
+	// wrong byte on the console, which then skipped both clears).
+	CtrGpu_WriteControlWord(&commands.fill, 0x02000000);
 	commands.c = 0;
 	commands.d = 0;
 	commands.e = 0x3ff;

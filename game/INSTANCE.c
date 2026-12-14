@@ -54,6 +54,11 @@ void INSTANCE_Birth(struct Instance *inst, struct Model *model, const char *name
 	 * slot's stale OT address. */
 	for (i = 0; i < ((g_ctrUnlimitedStagePlayers != 0) ? g_ctrUnlimitedStagePlayers : gGT->numPlyrCurrGame); i++)
 	{
+#ifdef CTR_BEHOST
+		// Retail leaves the rest of the slot stale; its bytes differ between the byte-order test runs
+		// (a flame jet draws its first frame with the previous half vector).
+		inst->idpp[i].halfVector.x = inst->idpp[i].halfVector.y = inst->idpp[i].halfVector.z = 0;
+#endif
 		inst->idpp[i].mh = 0;
 		inst->idpp[i].pushBuffer = &gGT->pushBuffer[i];
 		inst->idpp[i].instFlags = 0;
@@ -274,6 +279,9 @@ void INSTANCE_LevInitAll(struct InstDef *definitions, s32 count)
 
 		for (j = 0; j < gGT->numPlyrCurrGame; j++)
 		{
+#ifdef CTR_BEHOST
+			inst->idpp[j].halfVector.x = inst->idpp[j].halfVector.y = inst->idpp[j].halfVector.z = 0;
+#endif
 			inst->idpp[j].mh = 0;
 			inst->idpp[j].pushBuffer = &gGT->pushBuffer[j];
 		}

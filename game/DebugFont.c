@@ -20,8 +20,16 @@ void DebugFont_Init(struct GameTracker *gGT)
 
 	u8 u = debugFontIcon->texLayout.u0;
 	u8 v = debugFontIcon->texLayout.v0;
+#ifdef CTR_NATIVE
+	// Icon texture layouts stay in the disc's byte order in the converted image; a plain
+	// load gave the jump meter's digits page 0 in 15-bit mode on the console (CTR-U
+	// draws them in every race; found by tools/behost).
+	u16 clut = CTR_ReadU16LE(&debugFontIcon->texLayout.clut);
+	u16 tpage = CTR_ReadU16LE(&debugFontIcon->texLayout.tpage);
+#else
 	u16 clut = debugFontIcon->texLayout.clut;
 	u16 tpage = debugFontIcon->texLayout.tpage;
+#endif
 	sdata->debugFont.u = u;
 	sdata->debugFont.v = v;
 	sdata->debugFont.clut = clut;

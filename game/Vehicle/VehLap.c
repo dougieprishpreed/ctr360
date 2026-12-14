@@ -39,6 +39,12 @@ void VehLap_UpdateProgress(struct Driver *driver)
 	if ((driver->actionsFlagSet & ACTION_BOT) != 0)
 	{
 		checkpointIndex = driver->botData.ai_quadblock_checkpointIndex;
+#ifdef CTR_BEHOST
+		// Retail reads restart point 255 (past the array) for a bot over a quad without a checkpoint; those
+		// bytes differ between the raw and converted images, so the byte-order test host skips the read.
+		if (checkpointIndex == VEH_LAP_INVALID_CHECKPOINT)
+			checkpointIndex = -1;
+#endif
 	}
 	else
 	{

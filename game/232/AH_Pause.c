@@ -410,7 +410,13 @@ void AH_Pause_Draw(s32 pageID, s32 inputPosX)
 			if (member->unlockFlags & AH_PAUSE_MEMBER_UNLOCKED)
 			{
 				inst->alphaScale = 0;
+#ifdef CTR_NATIVE
+				// NOTE(ctr360): advPauseInst is compiled native words; retail reads the
+				// colour's r, g, b bytes, which only match on little-endian.
+				inst->colorRGBA = INST_PackColorRGB((u8)info->color, (u8)(info->color >> 8), (u8)(info->color >> 16));
+#else
 				inst->colorRGBA = INST_PackColorRGB(((u8 *)&info->color)[0], ((u8 *)&info->color)[1], ((u8 *)&info->color)[2]);
+#endif
 			}
 			else
 			{

@@ -1120,8 +1120,15 @@ def _animtex_sites_from(base, n, atx, seen, extra, frame):
     if atx == 0 or (atx % 4) != 0 or (4 + atx + 0xC) > n:
         return
     cur = atx
-    for _ in range(64):
+    # The game walks until the terminator (guard 4096); CTR Unlimited's custom
+    # tracks hold more than 64 entries, and a walk that stops early leaves the
+    # rest uncooked (numFrames 10 -> 2560: the console then writes over level memory).
+    for _ in range(4096):
         if cur in seen or (4 + cur + 0xC) > n:
+            return
+        # The game stops at an entry whose word0 points at the first entry, before
+        # reading it, so an empty chain (word0 of the first == itself) has no fields.
+        if cur == atx and struct.unpack_from('<I', base, 4 + cur)[0] == atx:
             return
         if cur not in frame:
             return
@@ -1140,6 +1147,30 @@ def _animtex_sites_from(base, n, atx, seen, extra, frame):
         if struct.unpack_from('<I', base, 4 + nxt)[0] == atx:
             return
         cur = nxt
+    raise ValueError(f'AnimTex chain at {atx:#x} has no terminator within 4096 entries')
+
+
+def _animtex_check_level_chain(base, n, atx, frame, entry_index):
+    """A level's whole AnimTex chain must be cooked: every entry pointer-mapped,
+    numFrames 1..255, ending at the word that points back to the first entry."""
+    if atx == 0:
+        return 0
+    cur = atx
+    for k in range(4096):
+        if (4 + cur + 4) <= n and struct.unpack_from('<I', base, 4 + cur)[0] == atx:
+            return k
+        if (4 + cur + 0xC) > n or cur not in frame:
+            raise ValueError(f'entry {entry_index}: AnimTex {k} at {cur:#x} is outside the pointer map')
+        nf = struct.unpack_from('<h', base, 4 + cur + 4)[0]
+        if not (1 <= nf <= 255):
+            raise ValueError(f'entry {entry_index}: AnimTex {k} at {cur:#x} has numFrames {nf}')
+        nxt = cur + 0xC + (nf * 4)
+        if (4 + nxt + 4) > n:
+            raise ValueError(f'entry {entry_index}: AnimTex chain runs past the file')
+        if struct.unpack_from('<I', base, 4 + nxt)[0] == atx:
+            return k + 1
+        cur = nxt
+    raise ValueError(f'entry {entry_index}: AnimTex chain has no terminator')
 
 
 def _animtex_chain_sites(base, n, hfile, seen, extra, frame):
@@ -1825,7 +1856,9 @@ def cook(bin_path, out_path=None, check_only=True):
                 extra = list(extra) + list(lvl_cmds)
                 cmd_cooked.append((entry_index, len(lvl_cmds)))
             lev_atx = struct.unpack_from("<I", raw, 4 + 8)[0]
-            _animtex_sites_from(raw, len(raw), lev_atx, set(), extra, {_s[0] - 4 for _s in sites if _s[0] >= 4})
+            lev_frame = {_s[0] - 4 for _s in sites if _s[0] >= 4}
+            _animtex_sites_from(raw, len(raw), lev_atx, set(), extra, lev_frame)
+            _animtex_check_level_chain(raw, len(raw), lev_atx, lev_frame, entry_index)
             st1 = dram_spawntype1_sites(raw, sites, entry_index)
             if st1:
                 extra = list(extra) + list(st1[0])

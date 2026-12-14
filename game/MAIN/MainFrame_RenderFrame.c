@@ -21,6 +21,9 @@ extern const u8 *g_nativeLevelPrimEnd;
 static void MainFrame_TraceLateRender(const char *step)
 {
 #ifdef CTR_NATIVE
+#ifdef CTR_BEHOST
+	Platform_WatchStage(step);
+#endif
 	static int demoStart = -1;
 	if (!Platform_TraceEnabled(CTR_TRACE_WATCH)) return;
 	if (sdata->gGT->levelID == CRASH_COVE && sdata->Loading.stage == LOAD_IDLE)

@@ -212,10 +212,21 @@ static inline void MainFreeze_ConfigDrawNamco(int value, struct GameTracker *gGT
 		{
 			int pointOffset = point * 2;
 			s16 scale = data.unkNamcoGamepad_800842DC[rowOffset + 7];
+#ifdef CTR_NATIVE
+			// NOTE(ctr360): Retail passes two s16 table entries as the r, g, b, code
+			// bytes; rebuild their little-endian image so big-endian draws the same colour.
+			u8 pointColor[4];
+			CTR_WriteU16LE(&pointColor[0], (u16)data.unkNamcoGamepad_800842DC[pointOffset + 12]);
+			CTR_WriteU16LE(&pointColor[2], (u16)data.unkNamcoGamepad_800842DC[pointOffset + 13]);
+#define CTR_NAMCO_POINT_COLOR ((char *)pointColor)
+#else
+#define CTR_NAMCO_POINT_COLOR ((char *)&data.unkNamcoGamepad_800842DC[pointOffset + 12])
+#endif
 			MainFreeze_ConfigDrawNPC105(data.unkNamcoGamepad_800842DC[pointOffset + 18] * scale + 0x100,
 			                            sdata->analogConfigY[1] + (data.unkNamcoGamepad_800842DC[pointOffset + 19] * scale),
-			                            data.unkNamcoGamepad_800842DC[rowOffset + 6], 0x80, baseAngle, (char *)&data.unkNamcoGamepad_800842DC[pointOffset + 12],
+			                            data.unkNamcoGamepad_800842DC[rowOffset + 6], 0x80, baseAngle, CTR_NAMCO_POINT_COLOR,
 			                            gGT->pushBuffer_UI.ptrOT, &gGT->backBuffer->primMem);
+#undef CTR_NAMCO_POINT_COLOR
 		}
 	}
 

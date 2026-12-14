@@ -184,6 +184,24 @@ HANDLE_EXITING:
 			// in order of Single Race track selection
 			cutsceneLev = MM_ARCADE_TRACKS[MM_DEMO_MODE_INDEX & TITLE_DEMO_INDEX_MASK].levID;
 
+#ifdef CTR_BEHOST
+			/* Byte-order test host tour: every race track (CTR Unlimited: its custom
+			 * tracks too) and every character, instead of the first eight of each. */
+			{
+				extern int Behost_TourIndex(int demoIndex);
+				extern int Behost_TourPlayers(void);
+				int tour = Behost_TourIndex(MM_DEMO_MODE_INDEX);
+				if (tour >= 0)
+				{
+					int characters = g_ctrUnlimited ? 16 : 15;
+					for (demoDriverIndex = 0; demoDriverIndex < TITLE_DEMO_DRIVER_COUNT; demoDriverIndex++)
+						GAME_CHARACTER_IDS[demoDriverIndex] = (s16)((tour * TITLE_DEMO_DRIVER_COUNT + demoDriverIndex) % characters);
+					cutsceneLev = tour % (g_ctrUnlimited ? 25 : 18);
+					GAME_TRACKER->numPlyrNextGame = (u8)Behost_TourPlayers();
+					Platform_Log("[behost] tour %d level %d players %d chars %d..\n", tour, cutsceneLev, GAME_TRACKER->numPlyrNextGame, GAME_CHARACTER_IDS[0]);
+				}
+			}
+#endif
 			// increment counter
 			MM_DEMO_MODE_INDEX += 1;
 		}

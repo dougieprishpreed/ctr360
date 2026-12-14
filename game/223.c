@@ -499,7 +499,13 @@ draw_relic_done:
 		RR_TIMEBOX1->matrix.t[0] = UI_ConvertX_2(pos.x, RR_SCREEN_DEPTH);
 		RR_TIMEBOX1->matrix.t[1] = UI_ConvertY_2(pos.y, RR_SCREEN_DEPTH);
 
+#ifdef CTR_NATIVE
+		// NOTE(ctr360): Retail stores the "x" as the word 'x'; its bytes read as a string
+		// only on little-endian (big-endian starts with the zero byte, drawing nothing).
+		DecalFont_DrawLine("x", pos.x + 0x14, pos.y - 10, 2, 0);
+#else
 		DecalFont_DrawLine((char *)&s_timeCrateXString223, pos.x + 0x14, pos.y - 10, 2, 0);
+#endif
 		sprintf(crateCountText, s_crateCountFormat223, driver->numTimeCrates, CTR_PRINTF_PSX_LONG(GAME_TRACKER->timeCratesInLEV));
 		DecalFont_DrawLine(crateCountText, pos.x + 0x21, pos.y - 0xe, 1, 0);
 	}

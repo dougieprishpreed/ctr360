@@ -5,7 +5,15 @@ static u8 s_memcardNativeInfoSeen[2];
 
 static u8 *MEMCARD_NativePrepareIcon(char *iconHeader, int memcardFileSize, u32 saveFlags)
 {
-	u8 *icon = (u8 *)&data.memcardIcon_PsyqHand[0];
+	// NOTE(ctr360): The icon block is compiled native words; the save file holds
+	// the PSX byte image ("SC", flags, block count, title, CLUT, bitmap). Write
+	// its little-endian image so console saves match PC and card-image saves.
+	static u8 s_iconImage[sizeof(data.memcardIcon_PsyqHand)];
+	u8 *icon = s_iconImage;
+	for (int i = 0; i < (int)(sizeof(data.memcardIcon_PsyqHand) / sizeof(data.memcardIcon_PsyqHand[0])); i++)
+	{
+		CTR_WriteU32LE(&icon[i * 4], (u32)data.memcardIcon_PsyqHand[i]);
+	}
 
 	sdata->memcardIconSize = 0x100;
 

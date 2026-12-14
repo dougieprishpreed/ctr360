@@ -5256,6 +5256,14 @@ static int RenderBucket_RunInstanceSetupCallback(struct RenderBucketDrawContext 
 		CTC2((u32)(u16)ctx->idpp->halfVector.x | ((u32)(u16)ctx->idpp->halfVector.y << 16), 19);
 		CTC2((u16)ctx->idpp->halfVector.z, 20);
 		RenderBucket_SetFarColorFromInstance(ctx->inst);
+#ifdef CTR_BEHOST
+		{
+			extern int Behost_Dumping(void);
+			if (Behost_Dumping())
+				Platform_Log("[behost] lightcolor %.16s spec %d refl %08x half %d %d %d color %08x\n", ctx->inst->name, (int)ctx->inst->specLightX,
+				             (unsigned)ctx->inst->reflectionRGBA, ctx->idpp->halfVector.x, ctx->idpp->halfVector.y, ctx->idpp->halfVector.z, (unsigned)ctx->inst->colorRGBA);
+		}
+#endif
 		return 1;
 
 	case RB_RETAIL_INST_SETUP_COLOR:

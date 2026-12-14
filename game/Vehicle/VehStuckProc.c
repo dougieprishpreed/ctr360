@@ -1208,7 +1208,16 @@ void VehStuckProc_RevEngine_Animate(struct Thread *t, struct Driver *d)
 
 LAB_80067dec:;
 
+#ifdef CTR_NATIVE
+	// NOTE(ctr360): Retail loads the word at 0x590: emptyCooldownTimerMS in the
+	// low half, chargeState and lockoutFlags in the top bytes, and the mask
+	// tests the timer and lockout bit 1. A host load moves those fields on
+	// big-endian, so the start-line rev read "busy" and hid the exhaust.
+	packedStatus = (u32)(u16)d->KartStates.RevEngine.emptyCooldownTimerMS | ((u32)(u8)d->KartStates.RevEngine.chargeState << 16) |
+	               ((u32)(u8)d->KartStates.RevEngine.lockoutFlags << 24);
+#else
 	packedStatus = *(VehStuckProcWord *)(void *)&d->KartStates.RevEngine.emptyCooldownTimerMS;
+#endif
 	if ((packedStatus & REV_ENGINE_PACKED_BUSY_MASK) == 0)
 	{
 		goto inspectRevEngineLevel;

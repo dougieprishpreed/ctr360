@@ -242,7 +242,15 @@ void RECTMENU_DrawInnerRect(RECT *r, int type, u32 *ot)
 
 	if ((type & 2) == 0)
 	{
+#ifdef CTR_NATIVE
+		// The menu edge colours are packed numbers in host order; a Color holds the PSX byte image (red
+		// first). Read through the pointer, the console saw green and blue swapped.
+		Color edge;
+		ColorCode_SetPacked(&edge, *colorDataNormal);
+		RECTMENU_DrawOuterRect_HighLevel(r, &edge, (int)(s16)(type | 0x20), ot);
+#else
 		RECTMENU_DrawOuterRect_HighLevel(r, (Color *)colorDataNormal, (int)(s16)(type | 0x20), ot);
+#endif
 	}
 
 	adjustedRect.x = r->x;
@@ -328,7 +336,15 @@ void RECTMENU_DrawFullRect(struct RectMenu *menu, RECT *inner)
 		outer.h = 2;
 		outer.w = inner->w - 6;
 
+#ifdef CTR_NATIVE
+		{
+			Color edge;
+			ColorCode_SetPacked(&edge, *rgb);
+			RECTMENU_DrawOuterRect_Edge(&outer, &edge, (menu->drawStyle | 0x20), gGT->backBuffer->otMem.uiOT);
+		}
+#else
 		RECTMENU_DrawOuterRect_Edge(&outer, (Color *)rgb, (menu->drawStyle | 0x20), gGT->backBuffer->otMem.uiOT);
+#endif
 	}
 	RECTMENU_DrawInnerRect(inner, menu->drawStyle, gGT->backBuffer->otMem.uiOT);
 }

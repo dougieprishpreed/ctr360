@@ -2198,9 +2198,15 @@ internal int ProcessPsyXPrims(P_TAG *polyTag)
 
 // Processes primitive
 // returns processed primitive primLength in longs
+#ifdef CTR_BEHOST
+void Behost_NotePacket(const void *packet);
+#endif
 int ParsePrimitive(P_TAG *polyTag)
 {
 	const int primType = polyTag->code & 0xF0;
+#ifdef CTR_BEHOST
+	Behost_NotePacket(polyTag); /* tools/behost: packet log of dumped frames */
+#endif
 
 	/* A batch can outgrow the split and vertex buffers: CTR Unlimited draws every
 	 * split-screen view at 1P detail (Crow Forest 4P measured 10,364 splits and

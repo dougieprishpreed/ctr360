@@ -429,7 +429,7 @@ u32 main(void)
 				gGT->hudFlags &= HUD_FLAG_CLEAR_RACE_HUD_MASK;
 			}
 
-#if defined(CTR_INTERNAL) && !defined(_XBOX)
+#if (defined(CTR_INTERNAL) && !defined(_XBOX)) || defined(CTR_BEHOST)
 			// Test aid, CTR_TEST_LEVEL=<id> [CTR_TEST_MODE1/2=<hex>]: once the
 			// main menu is idle, load that level with those mode flags (e.g. 42
 			// with 60080000 runs the ending into the credits). CTR_TEST_PLAYERS=<n>
@@ -439,7 +439,7 @@ u32 main(void)
 			{
 				static int s_testJumped;
 				const char *testLevel = getenv("CTR_TEST_LEVEL");
-				if (!s_testJumped && (testLevel != NULL) && (gGT->levelID == MAIN_MENU_LEVEL) && (sdata->Loading.stage == LOAD_IDLE))
+				if (!s_testJumped && (testLevel != NULL) && (testLevel[0] != 0) && (gGT->levelID == MAIN_MENU_LEVEL) && (sdata->Loading.stage == LOAD_IDLE))
 				{
 					const char *mode1 = getenv("CTR_TEST_MODE1");
 					const char *mode2 = getenv("CTR_TEST_MODE2");
@@ -451,6 +451,22 @@ u32 main(void)
 					if (mode1 != NULL) gGT->gameMode1 = (u32)strtoul(mode1, NULL, 16);
 					if (mode2 != NULL) gGT->gameMode2 = (u32)strtoul(mode2, NULL, 16);
 					if (getenv("CTR_TEST_PLAYERS") != NULL) gGT->numPlyrNextGame = (u8)atoi(getenv("CTR_TEST_PLAYERS"));
+#ifdef CTR_BEHOST
+					// CTR_TEST_BOSS=<0..4>: the garage's boss race (Oxide, Roo, Papu,
+					// Joe, Pinstripe) as AH_Garage starts it, boss character included.
+					if (getenv("CTR_TEST_BOSS") != NULL && getenv("CTR_TEST_BOSS")[0] != 0)
+					{
+						static const s16 bossLevels[5] = {OXIDE_STATION, ROO_TUBES, PAPU_PYRAMID, DRAGON_MINES, HOT_AIR_SKYWAY};
+						static const s16 bossIDs[5] = {4, 0, 1, 2, 3};
+						int boss = atoi(getenv("CTR_TEST_BOSS")) % 5;
+						gGT->gameMode1 = (gGT->gameMode1 & ~ADVENTURE_ARENA) | ADVENTURE_MODE | ADVENTURE_BOSS;
+						gGT->bossID = bossIDs[boss];
+						GAME_CHARACTER_IDS[1] = data.metaDataLEV[bossLevels[boss]].characterID_Boss;
+						Platform_Log("[behost] test boss %d level %d character %d\n", boss, bossLevels[boss], GAME_CHARACTER_IDS[1]);
+						MainRaceTrack_RequestLoad(bossLevels[boss]);
+					}
+					else
+#endif
 					MainRaceTrack_RequestLoad((s16)atoi(testLevel));
 				}
 				if (s_testJumped && (getenv("CTR_TEST_WEAPON") != NULL) && (gGT->levelID != MAIN_MENU_LEVEL) &&

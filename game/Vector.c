@@ -135,7 +135,19 @@ void Vector_SpecLightNoSpin3D(struct Instance *inst, const SVec3 *rot, const SVe
 		halfVector.x = lightLocal.x + viewLocal.x;
 		halfVector.y = lightLocal.y + viewLocal.y;
 		halfVector.z = lightLocal.z + viewLocal.z;
+#ifdef CTR_BEHOST
+		{
+			extern int Behost_Dumping(void);
+			SVec3 pre = halfVector;
+			MATH_VectorNormalize(&halfVector);
+			if (Behost_Dumping())
+				Platform_Log("[behost] nospin %.16s rot %d %d %d light %d %d %d view %d %d %d vlocal %d %d %d pre %d %d %d half %d %d %d\n", inst->name, rot->x, rot->y, rot->z,
+				             lightLocal.x, lightLocal.y, lightLocal.z, view.x, view.y, view.z, viewLocal.x, viewLocal.y, viewLocal.z, pre.x, pre.y, pre.z,
+				             halfVector.x, halfVector.y, halfVector.z);
+		}
+#else
 		MATH_VectorNormalize(&halfVector);
+#endif
 
 		idpp[i].halfVector = halfVector;
 	}

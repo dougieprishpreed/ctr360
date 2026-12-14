@@ -248,9 +248,20 @@ void MM_Characters_AnimateColors(u8 *colorData, s16 playerID, s16 flag)
 		CTR_PSX_KEEP_VALUE(trigApprox);
 	}
 
+#ifdef CTR_NATIVE
+	// NOTE(ctr360): The player colours are compiled native words; retail reads
+	// their r, g, b bytes, which only match on little-endian.
+	{
+		u32 playerColor = *(const u32 *)(const void *)ptrColor;
+		colorOutput[0] = (u8)playerColor | colorAdjustmentValue;
+		colorOutput[1] = (u8)(playerColor >> 8) | colorAdjustmentValue;
+		colorOutput[2] = (u8)(playerColor >> 16) | colorAdjustmentValue;
+	}
+#else
 	colorOutput[0] = ptrColor[0] | colorAdjustmentValue;
 	colorOutput[1] = ptrColor[1] | colorAdjustmentValue;
 	colorOutput[2] = ptrColor[2] | colorAdjustmentValue;
+#endif
 	colorOutput[3] = 0;
 
 	return;

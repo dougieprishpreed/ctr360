@@ -101,6 +101,10 @@ def findings(source):
                     continue
                 if re.search(r'CTR_PSX_OBSERVE_MEMORY', line):
                     continue
+                # data.identity is a compiled initializer (native fields): BOTS
+                # reads it numerically to build the LE image MATH_MatrixMul takes.
+                if re.search(r'(?<![\w.>])data\.identity$', line[:access.start()]):
+                    continue
                 yield number, 'error', 'native evaluation of packed LE rotation element', line.strip()
                 break
 
@@ -141,6 +145,8 @@ u32 *color = inst->model->headers->ptrColors;
         assert any(item[1] == 'error' for item in findings(bad)), bad
     assert not list(findings('speed = (s16)CTR_ReadU16LE(&inst->matrix.m[0][2]);'))
     assert not list(findings('CTR_WriteU16LE(&inst->matrix.m[0][0], 4096);'))
+    assert not list(findings('CTR_WriteU16LE(&identity.m[row][col], (u16)data.identity.m[row][col]);'))
+    assert list(findings('CTR_WriteU16LE(&identity.m[row][col], (u16)other.identity.m[row][col]);'))
     print('source-audit detector/branch self-test passed')
 
 
@@ -154,7 +160,8 @@ if __name__ == '__main__':
               'boundary_inventory': [],
               'rotation_exceptions': {
                   'RaceFlag_LoadMatrix': 'compiled constant; numeric GTE transfer',
-                  'VehPhysForce_RotAxisAngle': 'native staging then complete LE serialization'}}
+                  'VehPhysForce_RotAxisAngle': 'native staging then complete LE serialization',
+                  'data.identity': 'compiled constant read numerically into an LE image (BOTS blast spin)'}}
     paths = list((root/'game').rglob('*.c')) + [root/p for p in (
         'include/ctr_gte.h', 'include/ctr_gte_transfer.h', 'include/gpu.h',
         'platform/native_cd.c', 'platform/native_audio.c')]

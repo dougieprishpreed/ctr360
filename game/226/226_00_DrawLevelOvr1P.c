@@ -1005,7 +1005,7 @@ static u8 *DrawLevelOvr1P_GetClipRecordEnd(void)
 		return start;
 	}
 
-	return start + ((u32)MainDB_GetClipSize(gGT->levelID, gGT->numPlyrCurrGame) << 2);
+	return start + MainDB_GetNativeClipBytes(gGT->levelID, gGT->numPlyrCurrGame);
 }
 
 static u32 DrawLevelOvr1P_GetClipRecordSize(int count)
@@ -1019,6 +1019,14 @@ static int DrawLevelOvr1P_HasClipRecordSpace(u32 size)
 	u8 *cursor = DrawLevelOvr1P_GetClipRecordCursor();
 	u8 *end = DrawLevelOvr1P_GetClipRecordEnd();
 
+#ifdef CTR_BEHOST
+	if (!(start != NULL && cursor != NULL && end != NULL && cursor >= start && cursor <= end && size <= (u32)(end - cursor)))
+	{
+		static int s_drops;
+		if ((s_drops++ & 1023) == 0)
+			Platform_Log("[behost] clip buffer full: level %d players %d capacity %d drops %d\n", (int)sdata->gGT->levelID, (int)sdata->gGT->numPlyrCurrGame, (int)(end - start), s_drops);
+	}
+#endif
 	return start != NULL && cursor != NULL && end != NULL && cursor >= start && cursor <= end && size <= (u32)(end - cursor);
 }
 
@@ -2552,6 +2560,13 @@ static int Ovr226_800a34d4_WriteWaterRenderedClippedRecordAtOtEntry(struct PushB
 		return 1;
 	}
 
+	// The wider native view clips more polygons than retail sized this buffer for: drop the record
+	// rather than write past the end (into the driver models after it, seen in the Polar intro).
+	if (!DrawLevelOvr1P_HasClipRecordSpace(recordSize))
+	{
+		return 1;
+	}
+
 	record = (struct DrawLevelOvr1PClipRecord *)cursor;
 	// NOTE(aalhendi): Retail water-rendered clipped-record writers
 	// 0x800a34d4/0x800a3578 store the inherited GP/OT pointer directly.
@@ -2885,7 +2900,9 @@ static void Ovr226_800aab00_InterpolateClipRecordVertex(struct DrawLevelOvr1PScr
 	u8 *dstUv = (u8 *)&dst->flags;
 	s32 threshold = DrawLevelOvr1P_GetDepthClipThreshold();
 	s32 denom = (s16)outside->depth - (s16)inside->depth;
-	s32 factor = DrawLevelOvr1P_ShiftLeft16Wrap(threshold - (s32)(s16)inside->depth) / denom;
+	// Equal depths on both sides of the clip plane (seen in 60 FPS in-between frames) divided by zero:
+	// MIPS and PowerPC leave an undefined quotient, x86 traps. Keep the inside vertex instead.
+	s32 factor = (denom != 0) ? DrawLevelOvr1P_ShiftLeft16Wrap(threshold - (s32)(s16)inside->depth) / denom : 0;
 
 	// NOTE(aalhendi): Retail 0x800aab00..0x800aac00 writes only offsets
 	// 0x00, 0x02, and bytes 0x06..0x0a. Offset 0x04 and source delta 0x12
@@ -3298,6 +3315,19 @@ static int DrawLevelOvr1P_ConsumeClipRecords(struct PushBuffer *pb, struct PrimM
 		return 1;
 	}
 
+#ifdef CTR_BEHOST
+	{
+		static int s_level = -1, s_players, s_peak;
+		int used = (int)(end - start);
+		if ((int)sdata->gGT->levelID != s_level || (int)sdata->gGT->numPlyrCurrGame != s_players)
+			s_level = sdata->gGT->levelID, s_players = sdata->gGT->numPlyrCurrGame, s_peak = 0;
+		if (used > s_peak + 256)
+		{
+			s_peak = used;
+			Platform_Log("[behost] clip peak: level %d players %d used %d of %d\n", s_level, s_players, used, (int)(bufferEnd - start));
+		}
+	}
+#endif
 	if (!Ovr226_800aa790_TerminalPreamble(pb, cursor, end))
 	{
 		return 1;
@@ -4764,6 +4794,13 @@ static int Ovr226_800a4dcc_WriteGround4x1RenderedClippedRecordAtOtEntry(struct P
 		return 1;
 	}
 
+	// The wider native view clips more polygons than retail sized this buffer for: drop the record
+	// rather than write past the end (into the driver models after it, seen in the Polar intro).
+	if (!DrawLevelOvr1P_HasClipRecordSpace(recordSize))
+	{
+		return 1;
+	}
+
 	struct DrawLevelOvr1PClipRecord *record = (struct DrawLevelOvr1PClipRecord *)cursor;
 	record->header = DrawLevelOvr1P_GetRenderedClipRecordHeader(block, count);
 	record->otEntry = (u32)(u32)otEntry;
@@ -6083,6 +6120,13 @@ static int Ovr226_800a6d6c_WriteGround4x2RenderedClippedRecordAtOtEntry(struct P
 		return 1;
 	}
 
+	// The wider native view clips more polygons than retail sized this buffer for: drop the record
+	// rather than write past the end (into the driver models after it, seen in the Polar intro).
+	if (!DrawLevelOvr1P_HasClipRecordSpace(recordSize))
+	{
+		return 1;
+	}
+
 	struct DrawLevelOvr1PClipRecord *record = (struct DrawLevelOvr1PClipRecord *)cursor;
 	record->header = DrawLevelOvr1P_GetRenderedClipRecordHeader(block, count);
 	record->otEntry = (u32)(u32)otEntry;
@@ -6545,6 +6589,13 @@ static int Ovr226_800a898c_WriteDynamicRenderedClippedRecordAtOtEntry(struct Pus
 		return 1;
 	}
 
+	// The wider native view clips more polygons than retail sized this buffer for: drop the record
+	// rather than write past the end (into the driver models after it, seen in the Polar intro).
+	if (!DrawLevelOvr1P_HasClipRecordSpace(recordSize))
+	{
+		return 1;
+	}
+
 	record = (struct DrawLevelOvr1PClipRecord *)cursor;
 	record->header = DrawLevelOvr1P_GetRenderedClipRecordHeader(block, count);
 	record->otEntry = (u32)(u32)otEntry;
@@ -6969,6 +7020,13 @@ static int Ovr226_800aa5ac_WriteQuad4x4RenderedClippedRecordAtOtEntry(struct Pus
 	}
 
 	if (!DrawLevelOvr1P_ShouldWriteRenderedClippedRecord(projected, indices, count))
+	{
+		return 1;
+	}
+
+	// The wider native view clips more polygons than retail sized this buffer for: drop the record
+	// rather than write past the end (into the driver models after it, seen in the Polar intro).
+	if (!DrawLevelOvr1P_HasClipRecordSpace(recordSize))
 	{
 		return 1;
 	}

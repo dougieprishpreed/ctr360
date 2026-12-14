@@ -269,6 +269,15 @@ struct Thread *PROC_BirthWithObject(ThreadFlags flags, void *funcThTick, const c
 	th->funcThTick = funcThTick;
 	th->name = name;
 	th->object = (u8 *)stackObj + sizeof(struct Item);
+#ifdef CTR_NATIVE
+	// NOTE(ctr360): Retail leaves the object as the pool slot's previous
+	// user left it, and some births read fields they never set (the
+	// snowball's pointIndex). The leftovers are other objects' and loaded
+	// files' bytes, which differ by byte order: on big-endian the Blizzard
+	// Bluff snowball started 16092 points before its path. Start every object
+	// from zero so the result no longer depends on the byte order.
+	memset(th->object, 0, objectSize);
+#endif
 
 	return th;
 }

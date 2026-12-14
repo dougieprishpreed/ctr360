@@ -30,6 +30,16 @@ int MainDB_GetClipSize(u32 levelID, int numPlyrCurrGame)
 	}
 }
 
+#ifdef CTR_NATIVE
+// The wider native view clips more polygons than retail sized these buffers for (the Polar intro
+// needs 103% in widescreen; 96% at 4:3). Native builds keep them out of the mempack, at twice the size.
+#define MAINDB_NATIVE_CLIP_SCALE 2
+u32 MainDB_GetNativeClipBytes(u32 levelID, int numPlyrCurrGame)
+{
+	return (u32)MainDB_GetClipSize(levelID, numPlyrCurrGame) * 4u * MAINDB_NATIVE_CLIP_SCALE;
+}
+#endif
+
 void MainDB_PrimMem(struct PrimMem *primMem, u32 size)
 {
 	u32 alignedSize;

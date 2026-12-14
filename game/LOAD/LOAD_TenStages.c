@@ -368,6 +368,16 @@ int LOAD_TenStages(struct GameTracker *gGT, int loadingStage, struct BigHeader *
 			sdata->PLYROBJECTLIST = 0;
 		}
 
+#ifdef CTR_BEHOST
+		if (sdata->PLYROBJECTLIST != 0)
+		{
+			int i;
+			Platform_Log("[behost] level %d mpk %08x list:", (int)gGT->levelID, (unsigned)sdata->ptrMPK);
+			for (i = 0; i < 12 && sdata->PLYROBJECTLIST[i] != 0; i++)
+				Platform_Log(" %08x", (unsigned)(u32)sdata->PLYROBJECTLIST[i]);
+			Platform_Log(" (%d)\n", i);
+		}
+#endif
 		LOAD_GlobalModelPtrs_MPK();
 		DecalGlobal_Clear(gGT);
 

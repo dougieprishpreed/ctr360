@@ -2103,6 +2103,49 @@ void CTRU_ModesFrame(void)
 		s_ctruHudMoved = 1;
 	}
 
+#ifdef CTR_BEHOST
+	// Test host only: BEHOST_CTRU="2,3,7 c2 l5 d8" switches modes on without the
+	// menu (numbers = toggle rows, c = item chaos, l = lighting value, d = difficulty).
+	{
+		static u8 s_behostCtruDone;
+		const char *spec = getenv("BEHOST_CTRU");
+		if (!s_behostCtruDone && (spec != NULL) && (spec[0] != 0))
+		{
+			const char *s = spec;
+			s_behostCtruDone = 1;
+			while (*s)
+			{
+				char kind = 0;
+				if ((*s == 'c') || (*s == 'l') || (*s == 'd'))
+				{
+					kind = *s++;
+				}
+				if ((*s >= '0') && (*s <= '9'))
+				{
+					int v = (int)strtol(s, (char **)&s, 10);
+					if (kind == 'c')
+						s_ctru.itemChaos = (s8)v;
+					else if (kind == 'l')
+					{
+						s_ctru.lighting = (s16)v;
+						s_ctru.lightingBlue = (v == CTRU_LIGHT_NIGHT) ? 0xf : 0;
+					}
+					else if (kind == 'd')
+						CTRU_SetDifficulty(v);
+					else if (v < CTRU_T_COUNT)
+						s_ctru.toggles[v] = 1;
+				}
+				else
+				{
+					s++;
+				}
+			}
+			CTRU_ApplyToggles();
+			Platform_Log("[behost] ctru modes %s\n", spec);
+		}
+	}
+#endif
+
 	if (gGT->gameMode1 & (LOADING | GAME_CUTSCENE | END_OF_RACE | MAIN_MENU | START_OF_RACE))
 	{
 		CTRU_MirrorSteering(0);

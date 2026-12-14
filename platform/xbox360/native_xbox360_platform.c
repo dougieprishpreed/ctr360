@@ -371,15 +371,32 @@ void Platform_PollHostEvents(void)
 	DWORD result;
 
 	/* Quit chord: Back + Start, the console convention for "return to
-	 * dashboard". Debug builds in Xenia can use the emulator's own quit. */
+	 * dashboard", held for a second so a brush of both doesn't end the game.
+	 * Debug builds in Xenia can use the emulator's own quit. */
+	enum { QUIT_CHORD_HOLD_MS = 1000 };
+	static int quitHeld;
+	static DWORD quitSince;
 	result = XInputGetState(0, &state);
 	if (result == ERROR_SUCCESS)
 	{
 		const WORD quitChord = XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_START;
 		if ((state.Gamepad.wButtons & quitChord) == quitChord)
 		{
-			Platform_Log("[CTR Native] quit chord pressed\n");
-			Platform_Exit(0);
+			const DWORD now = GetTickCount();
+			if (!quitHeld)
+			{
+				quitHeld = 1;
+				quitSince = now;
+			}
+			else if ((DWORD)(now - quitSince) >= QUIT_CHORD_HOLD_MS)
+			{
+				Platform_Log("[CTR Native] quit chord held for a second\n");
+				Platform_Exit(0);
+			}
+		}
+		else
+		{
+			quitHeld = 0;
 		}
 #if defined(CTR_XSDK)
 		/* Screenshots in test builds (SCREENSHOTS=1): Back + LB + RB, once per press. */

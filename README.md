@@ -30,7 +30,7 @@ Download `CTR360-Xbox360-<version>.zip` from the repository's latest **Release**
 
 To convert on a PC instead, double-click `Convert disc image.bat` before step 1 and choose your `.cue` or `.bin`, or drop it onto the `.bat`. Your image is only read; the converted copy is written to `apps\ctr360\assets\ctr-u.bin`, the same file the console makes. The converter needs no installation: it includes the official Python embeddable package.
 
-Each release also carries `ctr360-<version>.zip`, the package the [Homebrew App Store](https://github.com/xenosworks/homebrew-app-store) installs into `hdd:\apps\ctr360\`. After the store installs CTR360, copy your `.bin` to `hdd:\apps\ctr360\` and start it from the store; it converts the same way. Back + Start returns to the dashboard.
+Each release also carries `ctr360-<version>.zip`, the package the [Homebrew App Store](https://github.com/xenosworks/homebrew-app-store) installs into `hdd:\apps\ctr360\`. After the store installs CTR360, copy your `.bin` to `hdd:\apps\ctr360\` and start it from the store; it converts the same way. Holding Back + Start for a second returns to the dashboard.
 
 Every update to `main` is also built by GitHub Actions. Open the repository's **Actions** tab, choose the latest successful **xSDK build** run, and download its artifacts (downloads require a GitHub login): `ctr360-xex` contains only `default.xex`, its license notices, and an example configuration, for staging the folder yourself as described below; `ctr360-release` contains both release zips and the store's catalogue entry.
 
@@ -103,7 +103,7 @@ The Xbox controller follows the original button layout:
 | Start | Start — pause |
 | Back | Select |
 
-Use the left stick or D-pad to steer. **Back + Start exits the game**, so avoid pressing that combination during play.
+Use the left stick or D-pad to steer. **Holding Back + Start for a second exits the game**.
 
 Use CTR's normal save/load menus. CTR360 creates its own virtual memory-card files under `memcards/` beside `default.xex`; no Xbox profile or storage-selection dialog is needed. These files are not raw PSX memory-card images. Keep the game on writable storage and back up `memcards/` regularly.
 
@@ -136,7 +136,7 @@ Missing or invalid settings keep their defaults.
 
 Frame rate varies with the scene. To reduce graphics cost, try `edge_aa = 0`, then `texture_filter = 0`. Texture filtering improves sampling; it does not replace the original textures with higher-detail artwork. In widescreen, world geometry uses an expanded 16:9 projection; the original HUD and menu layout keep their authored proportions, and in three- and four-player races each player's HUD reaches the outer edges of their view.
 
-The `[controls]` section maps original PlayStation buttons to Xbox controls for all controllers. For example, `cross = RT` moves accelerate/confirm to the right trigger, and `r2 = A` moves R2 to A. Available buttons are `A B X Y LB RB LT RT LS RS START BACK DPAD_UP DPAD_DOWN DPAD_LEFT DPAD_RIGHT NONE`. Stick axes use `LEFT_X LEFT_Y RIGHT_X RIGHT_Y`; prefix an axis with `-` to invert it. The supplied example lists every destination and default. Names are case sensitive. The **Back + Start** exit shortcut stays active regardless of remapping.
+The `[controls]` section maps original PlayStation buttons to Xbox controls for all controllers. For example, `cross = RT` moves accelerate/confirm to the right trigger, and `r2 = A` moves R2 to A. Available buttons are `A B X Y LB RB LT RT LS RS START BACK DPAD_UP DPAD_DOWN DPAD_LEFT DPAD_RIGHT NONE`. Stick axes use `LEFT_X LEFT_Y RIGHT_X RIGHT_Y`; prefix an axis with `-` to invert it. The supplied example lists every destination and default. Names are case sensitive. The **Back + Start** exit shortcut (held for a second) stays active regardless of remapping.
 
 ## Troubleshooting
 

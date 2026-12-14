@@ -711,9 +711,11 @@ void MM_Characters_SetMenuLayout(void)
 		 * MM_Characters_SetMenuLayout under USE_OXIDE) */
 		if ((oxide != NULL) && (GAME_TRACKER->levelID == MAIN_MENU_LEVEL))
 		{
-			oxide->headers[0].scale.x = 0x896;
-			oxide->headers[0].scale.y = 0x809;
-			oxide->headers[0].scale.z = 0xadc;
+			/* header scales stay little-endian in the console's converted image
+			 * (RenderBucket reads them byte by byte) */
+			CTR_WriteU16LE(&oxide->headers[0].scale.x, 0x896);
+			CTR_WriteU16LE(&oxide->headers[0].scale.y, 0x809);
+			CTR_WriteU16LE(&oxide->headers[0].scale.z, 0xadc);
 			oxide->headers[0].ptrAnimations[0] = oxide->headers[0].ptrAnimations[1];
 		}
 	}

@@ -75,9 +75,9 @@ Updating: copy the new ctr360 folder over the old one. Your saves
 (memcards) and settings (ctr360.ini) are kept, and you only need to convert
 your image again when the release notes say so.
 
-Back + Start exits the game. Settings are in ctr360.ini beside
-default.xex, which the game creates on its first start; each setting is
-described there.
+Holding Back + Start for a second exits the game. Settings are in
+ctr360.ini beside default.xex, which the game creates on its first start;
+each setting is described there.
 
 The converter runs on 64-bit Windows 10 or 11 without installation. It
 includes the official Python embeddable package; see
@@ -91,8 +91,8 @@ with 2352-byte sectors). Copy the .bin beside default.xex: the first start
 converts it into assets\ctr-u.bin, then deletes the .bin and its .cue.
 The converter in the CTR360-Xbox360 release zip does the same on a PC.
 
-Back + Start exits. Settings are in ctr360.ini, which the game creates
-from ctr360.example.ini on its first start. Saves are kept in memcards\.
+Holding Back + Start for a second exits. Settings are in ctr360.ini,
+which the game creates from ctr360.example.ini on its first start. Saves are kept in memcards\.
 '''
 
 

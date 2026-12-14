@@ -138,7 +138,8 @@ static void CTRU_ApplyToggles(void)
 	s_ctruFly = s_ctru.toggles[CTRU_T_FLY];
 }
 
-/* 0x80703154 and 0x80703360: the difficulty becomes a constant for the bots. */
+/* 0x80703154 and 0x80703360: the difficulty becomes a constant for the bots
+ * (patched into BOTS_Adv_AdjustDifficulty at 0x800126b8...). */
 static void CTRU_SetDifficulty(int level)
 {
 	struct GameTracker *gGT = sdata->gGT;
@@ -153,7 +154,8 @@ static void CTRU_SetDifficulty(int level)
 		gGT->gameMode2 |= CHEAT_SUPERHARD;
 	}
 	g_ctruBotDifficultyPatched = 1;
-	BOTS_Adv_AdjustDifficulty();
+	/* the mod only patches the constants; the race's own BOTS_Adv_AdjustDifficulty
+	 * (MainInit) takes them up. Calling it here, in the menu, reads null drivers. */
 }
 
 /* 0x807001c4 */

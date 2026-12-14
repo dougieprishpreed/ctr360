@@ -9,7 +9,7 @@ edge of a square, a split quad's 45-degree triangle, a slanted triangle and a qu
 with a repeated corner moves out by half a pixel in either winding; a sliver's tip
 moves at most two pixels; a one-pixel T-junction gap between a whole block and its
 split neighbour is covered after and open before; polygons under 8 by 8 pixels
-(distant track), translucent, UI, off-screen, non-level, far-flung and degenerate
+(distant track), wholly translucent, UI, off-screen, non-level, far-flung and degenerate
 polygons keep their corners.
 """
 import argparse, subprocess
@@ -126,7 +126,7 @@ int main(void)
     CheckGrowth(least, 4);
     /* Kept as drawn: translucent, the UI pass, off-screen, outside the level
      * drawer's prims, corners far out of range, and null polygons. */
-    s_gpuPolySemiTrans = true; assert(!Make(v, square, 4)); s_gpuPolySemiTrans = false;
+    s_gpuPolyBlendsWhole = true; assert(!Make(v, square, 4)); s_gpuPolyBlendsWhole = false;
     s_nativeUIPass = 1; assert(!Make(v, square, 4)); s_nativeUIPass = 0;
     activeDrawEnv.dfe = 0; assert(!Make(v, square, 4)); activeDrawEnv.dfe = 1;
     g_nativeLevelPrimEnd = (const u8 *)&prims[0]; assert(!Make(v, square, 4)); g_nativeLevelPrimEnd = (const u8 *)&prims[64];
@@ -135,7 +135,7 @@ int main(void)
     static const int line[3][2] = {{0, 0}, {10, 0}, {20, 0}};
     assert(!Make(v, line, 3));
     g_nativeCloseSeams = 0; assert(!Make(v, square, 4));
-    puts("PASS: actual seam closing grows track polygons half a pixel along every edge in either winding, 45-degree and repeated corners included, a sliver's tip at most two pixels, and covers a one-pixel T-junction gap that was open; polygons under 8 by 8, translucent, UI, off-screen, non-level, far-flung and null polygons and close_seams=0 kept");
+    puts("PASS: actual seam closing grows track polygons half a pixel along every edge in either winding, 45-degree and repeated corners included, a sliver's tip at most two pixels, and covers a one-pixel T-junction gap that was open; polygons under 8 by 8, wholly translucent, UI, off-screen, non-level, far-flung and null polygons and close_seams=0 kept");
     return 0;
 }
 '''.replace('CODE', code)

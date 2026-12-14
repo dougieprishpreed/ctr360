@@ -48,6 +48,23 @@ void PushBuffer_Init(struct PushBuffer *pb, int id, int total)
 
 	if (total == 2)
 	{
+		if (g_ctrUnlimited)
+		{
+			// CTR Unlimited splits 2P side by side (ModSDK USE_NEW2P,
+			// PushBuffer_00_Init.c): full-height views 0xfd wide, as in 4P.
+			pb->rect.x = (s16)((id & 1) * 0x103);
+			pb->rect.y = 0;
+			pb->rect.w = 0xfd;
+			pb->rect.h = SIZEY_1P;
+
+			pb->distanceToScreen_PREV = 0x100;
+			pb->distanceToScreen_CURR = 0x100;
+
+			pb->aspectX = 4;
+			pb->aspectY = 3;
+			return;
+		}
+
 		if (id == 0)
 		{
 			pb->rect.w = 0x200;

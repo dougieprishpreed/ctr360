@@ -318,6 +318,13 @@ void UI_DrawRankedDrivers(void)
 
 			int posX = nextTrackX + UI_RANK_TRACK_ICON_POS_X_OFFSET;
 			int posY = UI_RANK_TRACK_ICON_POS_Y;
+			// CTR Unlimited's side-by-side 2P (ModSDK USE_NEW2P, UI_43): the
+			// race-progress bar runs down the divider between the views.
+			if (g_ctrUnlimited && (gGT->numPlyrCurrGame == 2))
+			{
+				posY = (posX * 0xd8) / 0x200;
+				posX = 0xf4;
+			}
 			Color color;
 			ColorCode_SetPacked(&color, damageColor);
 
@@ -408,6 +415,11 @@ void UI_DrawRankedDrivers(void)
 
 			int posX = (remainingProgress / trackScreenUnit) + UI_RANK_TRACK_ICON_POS_X_OFFSET;
 			int posY = UI_RANK_TRACK_ICON_POS_Y;
+			if (g_ctrUnlimited && (gGT->numPlyrCurrGame == 2))
+			{
+				posY = (posX * 0xd8) / 0x200;
+				posX = 0xf4;
+			}
 
 			DecalHUD_DrawWeapon(
 			    // warpball icon

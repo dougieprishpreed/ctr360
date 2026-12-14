@@ -118,6 +118,38 @@ void BOTS_InitNavPath(struct GameTracker *gGT, s16 index)
 		nh = LevNavTable[index];
 	}
 
+#ifdef CTR_BEHOST
+	if (getenv("BEHOST_NAVGEN"))
+		nh = 0;
+#endif
+	// CTR Unlimited's custom tracks have no paths of their own: generate them.
+	if ((nh == 0) || (nh->numPoints <= 1))
+	{
+		struct NavHeader *generated = CTRU_NavGen_Path(index);
+		if (generated != 0)
+			nh = generated;
+	}
+
+#ifdef CTR_BEHOST
+	if (getenv("BEHOST_NAVDUMP"))
+	{
+		struct Level *lev = sdata->gGT->level1;
+		Platform_Log("[navdump] path %d level %d header %d magic %d points %d posY %d\n", (int)index, (int)sdata->gGT->levelID, nh != 0, nh ? (int)nh->magicNumber : 0,
+		             nh ? (int)nh->numPoints : -1, nh ? (int)nh->posY_firstNode : 0);
+		for (int f = 0; nh && f < nh->numPoints; f++)
+		{
+			struct NavFrame *nf = &NAVHEADER_GETFRAME(nh)[f];
+			Platform_Log("[navdump] f %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", f, nf->pos.x, nf->pos.y, nf->pos.z, nf->rot[0], nf->rot[1], nf->rot[2], nf->rot[3],
+			             nf->distToNextNavXYZ, nf->distToNextNavXZ, (u16)nf->flags, nf->pathChangeOpcode, nf->goBackCount, nf->specialBits);
+		}
+		for (int r = 0; index == 0 && r < lev->cnt_restart_points; r++)
+		{
+			struct CheckpointNode *cn = &lev->ptr_restart_points[r];
+			Platform_Log("[navdump] cp %d %d %d %d %d %d %d %d %d\n", r, cn->pos.x, cn->pos.y, cn->pos.z, cn->distToFinish, cn->nextIndex_forward, cn->nextIndex_left,
+			             cn->nextIndex_backward, cn->nextIndex_right);
+		}
+	}
+#endif
 	// if path exists
 	if (nh != 0)
 	{

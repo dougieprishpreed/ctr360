@@ -45,6 +45,9 @@ extern unsigned char g_ctrUnlimitedStagePlayers;
 const char *CTRU_TrackName(int levelID);
 struct Level;
 void CTRU_OnLevelLoaded(struct Level *level);
+/* AI path index 0-2 generated for a CTR Unlimited track without its own (game/CTRU/CTRU_NavGen.c), or NULL. */
+struct NavHeader;
+struct NavHeader *CTRU_NavGen_Path(int index);
 /* CTR Unlimited's game-mode menu and modes (game/CTRU/CTRU_Modes.c). */
 struct GameTracker;
 void CTRU_ModesFrame(void);

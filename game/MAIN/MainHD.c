@@ -164,14 +164,10 @@ static int NativeHD_DivRound3(int value)
  * from the centre. Groups (a place number and its suffix; the fruit, its count and
  * shine) lie in one half and keep their spacing. The shines draw in their
  * player's viewport, relative to its origin. Widescreen only, once. */
-void NativeHD_WidenSplitScreenHud(void)
+static void NativeHD_WidenViewportHud(struct UiElement2D **tables, int count)
 {
-    static int widened;
-    struct UiElement2D *tables[4] = {data.hud_4P_P1, data.hud_4P_P2, data.hud_4P_P3, data.hud_4P_P4};
     int player, slot;
-    if (widened || !g_nativeHDWidescreen) return;
-    widened = 1;
-    for (player = 0; player < 4; player++)
+    for (player = 0; player < count; player++)
     {
         /* PushBuffer_Init: right-hand viewports start at 0x103; all are 0xfd wide. */
         int right = player & 1, left = right ? 0x103 : 0, middle = left + 0xfd / 2;
@@ -186,13 +182,34 @@ void NativeHD_WidenSplitScreenHud(void)
     }
 }
 
+void NativeHD_WidenSplitScreenHud(void)
+{
+    static int widened;
+    struct UiElement2D *tables[4] = {data.hud_4P_P1, data.hud_4P_P2, data.hud_4P_P3, data.hud_4P_P4};
+    if (widened || !g_nativeHDWidescreen) return;
+    widened = 1;
+    NativeHD_WidenViewportHud(tables, 4);
+}
+
+/* CTR Unlimited's side-by-side 2P views are the 4P ones at full height: the
+ * same anchoring, once its HUD tables are in (CTRU_ModesFrame). */
+void NativeHD_WidenSideBySideHud(void)
+{
+    static int widened;
+    struct UiElement2D *tables[2] = {data.hud_2P_P1, data.hud_2P_P2};
+    if (widened || !g_nativeHDWidescreen) return;
+    widened = 1;
+    NativeHD_WidenViewportHud(tables, 2);
+}
+
 /* Where HUD text centred on a viewport goes. Centred on a 3/4-player
  * viewport, the squeeze put it 81 pixels towards the screen's middle; aim
  * it at the viewport's own centre instead. */
 int NativeHD_ViewportMidX(const struct PushBuffer *pb)
 {
     int mid = pb->rect.x + (pb->rect.w >> 1);
-    if (g_nativeHDWidescreen && sdata->gGT->numPlyrCurrGame >= 3) mid = NativeHD_DivRound3(4 * mid - 256);
+    int numPlyr = sdata->gGT->numPlyrCurrGame;
+    if (g_nativeHDWidescreen && (numPlyr >= 3 || (g_ctrUnlimited && numPlyr == 2))) mid = NativeHD_DivRound3(4 * mid - 256);
     return mid;
 }
 

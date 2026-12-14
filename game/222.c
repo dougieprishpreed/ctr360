@@ -673,6 +673,9 @@ void AA_EndEvent_DisplayTime(s16 driverId, s16 timeOffsetFrames)
 	s32 suffixY;
 	s32 clockY;
 	s32 hudArrayIndex;
+	// CTR Unlimited's side-by-side 2P (ModSDK USE_NEW2P, 222_Full.c): both
+	// players' results sit at the top of their views, player 2's mirrored.
+	int newTwoPlayer;
 
 	// NOTE(aalhendi): Retail materializes both absolute pages before either
 	// lookup. Keeping that order preserves the entry register allocation.
@@ -694,8 +697,14 @@ void AA_EndEvent_DisplayTime(s16 driverId, s16 timeOffsetFrames)
 		}
 	}
 
+	newTwoPlayer = g_ctrUnlimited && (hudGT->numPlyrCurrGame == 2);
 	bigNumY = 0x41;
-	if (driverId == 0)
+	if (newTwoPlayer)
+	{
+		suffixY = 0x89;
+		clockY = 0x3e;
+	}
+	else if (driverId == 0)
 	{
 		bigNumY = -0x3d;
 		suffixY = 9;
@@ -738,8 +747,14 @@ void AA_EndEvent_DisplayTime(s16 driverId, s16 timeOffsetFrames)
 	// If race ended more than 10 seconds ago.
 	if (AA_TIME_DISPLAY_LATE_FRAME - timeOffsetFrames < driver->framesSinceRaceEnded_forThisDriver)
 	{
-		UI_Lerp2D_Linear(CTR_VECTOR_DATA(&pos), -0xae, bigNumY,
-		                 UI_ConvertX_2(-100, hudArray[driverId * AA_HUD_ELEMENTS_PER_DRIVER + AA_TIME_DISPLAY_BIG_NUM_SLOT].z), bigNumY,
+		s32 startX = -0xae;
+		s32 endX = UI_ConvertX_2(-100, hudArray[driverId * AA_HUD_ELEMENTS_PER_DRIVER + AA_TIME_DISPLAY_BIG_NUM_SLOT].z);
+		if (newTwoPlayer && (driverId == 1))
+		{
+			startX = 0xae;
+			endX = 0x200 - endX;
+		}
+		UI_Lerp2D_Linear(CTR_VECTOR_DATA(&pos), startX, bigNumY, endX, bigNumY,
 		                 driver->framesSinceRaceEnded_forThisDriver + (timeOffsetFrames - AA_TIME_DISPLAY_LATE_FRAME), AA_TIME_DISPLAY_FLYOUT_FRAMES);
 	}
 
@@ -750,7 +765,8 @@ void AA_EndEvent_DisplayTime(s16 driverId, s16 timeOffsetFrames)
 
 		bigNumHud = (struct UiElement2D *)((u32)(driverId * AA_HUD_ELEMENTS_PER_DRIVER * sizeof(*hudArray)) + (u32)hudArray);
 		UI_Lerp2D_Linear(CTR_VECTOR_DATA(&pos), UI_ConvertX_2(bigNumHud[AA_TIME_DISPLAY_BIG_NUM_SLOT].x, bigNumHud[AA_TIME_DISPLAY_BIG_NUM_SLOT].z),
-		                 UI_ConvertY_2(bigNumHud[AA_TIME_DISPLAY_BIG_NUM_SLOT].y, bigNumHud[AA_TIME_DISPLAY_BIG_NUM_SLOT].z), -0xae, bigNumY,
+		                 UI_ConvertY_2(bigNumHud[AA_TIME_DISPLAY_BIG_NUM_SLOT].y, bigNumHud[AA_TIME_DISPLAY_BIG_NUM_SLOT].z),
+		                 (newTwoPlayer && (driverId == 1)) ? 0xae : -0xae, bigNumY,
 		                 driver->framesSinceRaceEnded_forThisDriver, AA_TIME_DISPLAY_FLYIN_FRAMES);
 	}
 
@@ -771,12 +787,14 @@ void AA_EndEvent_DisplayTime(s16 driverId, s16 timeOffsetFrames)
 
 	if (AA_TIME_DISPLAY_LATE_FRAME - timeOffsetFrames < driver->framesSinceRaceEnded_forThisDriver)
 	{
-		UI_Lerp2D_Linear(CTR_VECTOR_DATA(&pos), 0x78, suffixY, -0x3c, suffixY,
+		s32 mirrored = newTwoPlayer && (driverId == 1);
+		UI_Lerp2D_Linear(CTR_VECTOR_DATA(&pos), mirrored ? 0x1d0 : 0x78, suffixY, mirrored ? 0x260 : -0x3c, suffixY,
 		                 driver->framesSinceRaceEnded_forThisDriver + (timeOffsetFrames - AA_TIME_DISPLAY_LATE_FRAME), AA_TIME_DISPLAY_FLYOUT_FRAMES);
 	}
 	else
 	{
-		UI_Lerp2D_Linear(CTR_VECTOR_DATA(&pos), hud[AA_TIME_DISPLAY_SUFFIX_SLOT].x, hud[AA_TIME_DISPLAY_SUFFIX_SLOT].y, 0x78, suffixY,
+		UI_Lerp2D_Linear(CTR_VECTOR_DATA(&pos), hud[AA_TIME_DISPLAY_SUFFIX_SLOT].x, hud[AA_TIME_DISPLAY_SUFFIX_SLOT].y,
+		                 (newTwoPlayer && (driverId == 1)) ? 0x1d0 : 0x78, suffixY,
 		                 driver->framesSinceRaceEnded_forThisDriver, AA_TIME_DISPLAY_FLYIN_FRAMES);
 	}
 
@@ -784,7 +802,22 @@ void AA_EndEvent_DisplayTime(s16 driverId, s16 timeOffsetFrames)
 
 	// === DrawRaceClock ===
 
-	if (AA_TIME_DISPLAY_LATE_FRAME - timeOffsetFrames < driver->framesSinceRaceEnded_forThisDriver)
+	if (newTwoPlayer)
+	{
+		// The clock slides in from its own side to 0x70 into its view.
+		s32 inside = gGT->pushBuffer[driverId].rect.x + 0x70;
+		s32 outside = (driverId == 0) ? -0x90 : 0x268;
+		if (AA_TIME_DISPLAY_LATE_FRAME - timeOffsetFrames < driver->framesSinceRaceEnded_forThisDriver)
+		{
+			UI_Lerp2D_Linear(CTR_VECTOR_DATA(&pos), inside, clockY, outside, clockY,
+			                 driver->framesSinceRaceEnded_forThisDriver + (timeOffsetFrames - AA_TIME_DISPLAY_LATE_FRAME), AA_TIME_DISPLAY_FLYOUT_FRAMES);
+		}
+		else
+		{
+			UI_Lerp2D_Linear(CTR_VECTOR_DATA(&pos), outside, clockY, inside, clockY, driver->framesSinceRaceEnded_forThisDriver, AA_TIME_DISPLAY_FLYIN_FRAMES);
+		}
+	}
+	else if (AA_TIME_DISPLAY_LATE_FRAME - timeOffsetFrames < driver->framesSinceRaceEnded_forThisDriver)
 	{
 		UI_Lerp2D_Linear(CTR_VECTOR_DATA(&pos), 0x150, clockY, 0x27c, clockY,
 		                 driver->framesSinceRaceEnded_forThisDriver + (timeOffsetFrames - AA_TIME_DISPLAY_LATE_FRAME), AA_TIME_DISPLAY_FLYOUT_FRAMES);

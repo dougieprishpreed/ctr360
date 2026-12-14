@@ -414,7 +414,10 @@ void MakeLineArray(GrVertex *vertex, VERTTYPE *p0, VERTTYPE *p1)
 int g_nativeCloseSeams = 1;
 const u8 *g_nativeLevelPrimStart;
 const u8 *g_nativeLevelPrimEnd;
-static bool s_gpuPolySemiTrans;
+// Set by AddSplit: the polygon blends with no opaque texels (untextured or an
+// override texture). Textured semi-transparent ones blend only STP texels, in
+// their own pass, which psx.vert draws without the growth.
+static bool s_gpuPolyBlendsWhole;
 #define NATIVE_GPU_SEAM_GROWTH 0.5f
 // Twice the area, in square PlayStation pixels, below which a polygon keeps
 // its corners: smaller than 8 by 8, a third of a race's track polygons.
@@ -433,7 +436,7 @@ static void NativeGpu_CloseSeams(GrVertex *vertex, int count, const VERTTYPE *pr
 	int area2 = 0;
 	float x[4], y[4], nx[4], ny[4], side;
 
-	if (!g_nativeCloseSeams || (s_nativeUIPass != 0) || !activeDrawEnv.dfe || s_gpuPolySemiTrans ||
+	if (!g_nativeCloseSeams || (s_nativeUIPass != 0) || !activeDrawEnv.dfe || s_gpuPolyBlendsWhole ||
 	    ((const u8 *)prim < g_nativeLevelPrimStart) || ((const u8 *)prim >= g_nativeLevelPrimEnd))
 	{
 		return;
@@ -1006,10 +1009,6 @@ internal void NativeGpu_PrepareFramebufferFeedback(int tpage)
 internal void AddSplit(bool semiTrans, bool textured, bool framebufferFeedback)
 {
 	int tpage = activeDrawEnv.tpage;
-#if defined(_XBOX)
-	// Every polygon adds its split before its vertices: close_seams reads this.
-	s_gpuPolySemiTrans = semiTrans;
-#endif
 
 	if (framebufferFeedback)
 	{
@@ -1038,6 +1037,13 @@ internal void AddSplit(bool semiTrans, bool textured, bool framebufferFeedback)
 		textureId = s_gpu.overrideTexture;
 		psxTexturedSemiTrans = false;
 	}
+#if defined(_XBOX)
+	// Every polygon adds its split before its vertices: close_seams reads this. CTR
+	// Unlimited's custom tracks give nearly every face a semi-transparent code (their
+	// texture pages lack the blend setting retail uses for opaque faces), so skipping
+	// all of those left their near seams open.
+	s_gpuPolyBlendsWhole = semiTrans && !psxTexturedSemiTrans;
+#endif
 
 	// FIXME: compare drawing environment too?
 	if (!psxTexturedSemiTrans && curSplit->blendMode == blendMode && curSplit->texFormat == texFormat && curSplit->textureId == textureId &&

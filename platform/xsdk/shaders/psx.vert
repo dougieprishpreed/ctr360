@@ -12,7 +12,9 @@ layout(location=3) out vec4 uvRange;
 void main() {
     // [graphics] close_seams grows a level polygon's corners by an offset in
     // 1/64 PlayStation pixel, in extra.zw. The dither stays on the whole-pixel grid.
-    vec2 at=position.xy+extra.zw*(1.0/64.0);
+    // s.flags.x is the semi-transparent pass: 2 blends the STP texels, which keep
+    // their edges (growth would blend twice where neighbours overlap).
+    vec2 at=position.xy+extra.zw*((1.0/64.0)*step(s.flags.x,1.5));
     vec2 xy=vec2((at.x-s.scale.y)*s.scale.x+s.scale.y,at.y);
     gl_Position=vec4((xy/s.rect.zw)*2.0-1.0,0.0,1.0);
     // Pixel shading no longer needs brightness or vertex alpha. Carry the

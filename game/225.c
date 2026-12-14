@@ -440,12 +440,30 @@ void VB_EndEvent_DrawMenu(void)
 						VB_VIEW_PUSH_BUFFER(viewGameTracker).rect.y += VB_LOSER_RECT_STEP_Y;
 						VB_VIEW_PUSH_BUFFER(viewGameTracker).rect.w -= VB_LOSER_RECT_STEP_W;
 						VB_VIEW_PUSH_BUFFER(viewGameTracker).rect.h -= VB_LOSER_RECT_STEP_H;
+						// CTR Unlimited's side-by-side 2P (ModSDK USE_NEW2P, 225_Full.c): a
+						// view stops drawing when its height goes below zero, not its width,
+						// and the narrow views run out of width first.
+						if (g_ctrUnlimited && (GAME_TRACKER->numPlyrCurrGame == 2) && (VB_VIEW_PUSH_BUFFER(viewGameTracker).rect.w < 0))
+						{
+							VB_VIEW_PUSH_BUFFER(viewGameTracker).rect.w = 0;
+							VB_VIEW_PUSH_BUFFER(viewGameTracker).rect.h = 0;
+						}
 					}
 					goto AdvanceViewport;
 
 				DrawWinnerViewport:
 					winnerViewportFound = true;
-					if (GAME_TRACKER->numPlyrCurrGame == 2)
+					if (g_ctrUnlimited && (GAME_TRACKER->numPlyrCurrGame == 2))
+					{
+						// Side-by-side views are tall and narrow: the winner's loses height instead.
+						viewGameTracker = VB_VIEW_FROM_OFFSET(pushBufferOffset);
+						if (VB_VIEW_PUSH_BUFFER(viewGameTracker).rect.h > 0x6c)
+						{
+							VB_VIEW_PUSH_BUFFER(viewGameTracker).rect.h -= 6;
+							VB_VIEW_PUSH_BUFFER(viewGameTracker).distanceToScreen_CURR = VB_WINNER_DISTANCE_TO_SCREEN;
+						}
+					}
+					else if (GAME_TRACKER->numPlyrCurrGame == 2)
 					{
 						viewGameTracker = VB_VIEW_FROM_OFFSET(pushBufferOffset);
 						if (VB_VIEW_PUSH_BUFFER(viewGameTracker).rect.w > VB_WINNER_2P_MIN_WIDE_RECT)

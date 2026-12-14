@@ -2091,6 +2091,22 @@ void CTRU_ModesFrame(void)
 
 	if (!s_ctruHudMoved)
 	{
+		/* Side-by-side 2P (ModSDK USE_NEW2P; the mod's executable holds these
+		 * tables at retail's address): player 1's HUD in the left view, player
+		 * 2's in the right, and the battle "p1:00" counts at view x 0x80. */
+		static const s16 sideBySide[][4] = {
+		    {0, 1, 242, 181}, {0, 2, 40, 194},  {0, 3, 171, 18},  {0, 4, 195, 10},  {0, 5, 60, 191},  {0, 8, 242, 212}, {0, 12, 141, 4}, {0, 13, 166, 193},
+		    {1, 0, 279, 8},   {1, 2, 299, 194}, {1, 3, 430, 18},  {1, 4, 454, 10},  {1, 5, 319, 191}, {1, 8, 501, 212}, {1, 11, -3, -2}, {1, 12, 141, 4},
+		};
+		for (i = 0; i < (int)(sizeof(sideBySide) / sizeof(sideBySide[0])); i++)
+		{
+			struct UiElement2D *element = &(sideBySide[i][0] ? data.hud_2P_P2 : data.hud_2P_P1)[sideBySide[i][1]];
+			element->x = sideBySide[i][2];
+			element->y = sideBySide[i][3];
+		}
+		sdata->Battle_EndOfRace.textPos2P[0].x = 0x80;
+		sdata->Battle_EndOfRace.textPos2P[1].x = 0x80;
+
 		/* ModSDK BoostBar's entry hook (the mod's 0x800376a0): the reserves bar
 		 * goes under the 2P/4P slide meters, so they and the lap counters
 		 * above them move up 6. */
@@ -2100,6 +2116,12 @@ void CTRU_ModesFrame(void)
 			huds[i][8].y -= 6;
 			huds[i][1].y -= 6;
 		}
+#ifdef _XBOX
+		{
+			extern void NativeHD_WidenSideBySideHud(void);
+			NativeHD_WidenSideBySideHud();
+		}
+#endif
 		s_ctruHudMoved = 1;
 	}
 

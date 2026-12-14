@@ -1327,8 +1327,8 @@ void WindowDivsionLines(struct GameTracker *gGT)
 	}
 #endif
 
-	// horizontal bar
-	if (numPlyrCurrGame > 1)
+	// horizontal bar (CTR Unlimited's side-by-side 2P has only the vertical one)
+	if (numPlyrCurrGame > (g_ctrUnlimited ? 2 : 1))
 	{
 		p = gGT->backBuffer->primMem.cursor;
 
@@ -1358,7 +1358,7 @@ void WindowDivsionLines(struct GameTracker *gGT)
 	}
 
 	// vertical bar
-	if (numPlyrCurrGame > 2)
+	if (numPlyrCurrGame > (g_ctrUnlimited ? 1 : 2))
 	{
 #if 0
 		gGT->drivers[0]->numWumpas = DRIVER_WUMPA_JUICED_COUNT;

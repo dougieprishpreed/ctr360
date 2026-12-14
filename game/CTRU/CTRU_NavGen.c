@@ -1,0 +1,272 @@
+#include <common.h>
+
+/* AI paths for CTR Unlimited's custom tracks. Their levels (slots 18-24 outside
+ * battle) carry a nav table with no paths, so an arcade race had no opponents.
+ * Retail's three paths per track run along its respawn checkpoints: the middle
+ * one on them (median 80-150 units off), the other two about 350 units to
+ * either side (path 0 on the left as the track runs, path 2 on the right), one
+ * frame about every 256 units. These follow the same layout: a Catmull-Rom
+ * spline through the checkpoint loop, sampled the same way, each frame set on
+ * the ground below it with that ground's slope, terrain and checkpoint. Frame 0
+ * lies just past the pole position, where retail's start. Generated once per
+ * level, only when the level has no path of its own. */
+
+enum
+{
+	CTRU_NAV_STEP = 256,       /* retail mean frame spacing 258 */
+	CTRU_NAV_MAX = 1000,       /* a path change addresses frames with 10 bits */
+	CTRU_NAV_SIDE = 350,       /* retail side paths, median 300-450 off */
+	CTRU_NAV_LEAD = 1200,      /* frame 0 this far past the pole */
+	CTRU_NAV_MAGIC = -0x1303,
+};
+
+struct CtruNavPath
+{
+	struct NavHeader header;
+	struct NavFrame frame[CTRU_NAV_MAX + 1];
+};
+CTR_STATIC_ASSERT(offsetof(struct CtruNavPath, frame) == sizeof(struct NavHeader));
+
+static struct CtruNavPath s_ctruNav[3];
+static int s_ctruNavReady;
+static SVec3 s_ctruNavCentre[CTRU_NAV_MAX];
+static u8 s_ctruNavSegment[CTRU_NAV_MAX];
+static SVec3 s_ctruNavNormal[CTRU_NAV_MAX];
+
+static u32 CtruNav_Sqrt(u64 value)
+{
+	u64 root = 0, bit = (u64)1 << 62;
+	while (bit > value)
+		bit >>= 2;
+	while (bit != 0)
+	{
+		if (value >= root + bit)
+		{
+			value -= root + bit;
+			root = (root >> 1) + bit;
+		}
+		else
+		{
+			root >>= 1;
+		}
+		bit >>= 2;
+	}
+	return (u32)root;
+}
+
+static s32 CtruNav_Length(s32 dx, s32 dy, s32 dz)
+{
+	return (s32)CtruNav_Sqrt((u64)((s64)dx * dx + (s64)dy * dy + (s64)dz * dz));
+}
+
+/* Catmull-Rom between p1 and p2 at t/4096. */
+static s16 CtruNav_Spline(s32 p0, s32 p1, s32 p2, s32 p3, s32 t)
+{
+	s64 t2 = ((s64)t * t) >> 12, t3 = (t2 * t) >> 12;
+	s64 v = 2 * (s64)p1 * 4096 + (s64)(p2 - p0) * t + (s64)(2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (s64)(3 * p1 - p0 - 3 * p2 + p3) * t3;
+	return (s16)(v / 8192);
+}
+
+/* The ground below (x, z) near height y: its height, normal and quadblock. */
+static int CtruNav_Ground(s16 x, s16 y, s16 z, s16 *groundY, SVec3 *normal, struct QuadBlock **quad)
+{
+	static const s16 reach[2][2] = {{0x100, 0x80}, {0x400, 0x400}};
+	struct ScratchpadStruct *sps = CTR_SCRATCHPAD_PTR(struct ScratchpadStruct, 0x108);
+	for (int i = 0; i < 2; i++)
+	{
+		SVec3 top = {.x = x, .y = (s16)(y - reach[i][0]), .z = z};
+		SVec3 bottom = {.x = x, .y = (s16)(y + reach[i][1]), .z = z};
+		sps->ptr_mesh_info = sdata->gGT->level1->ptr_mesh_info;
+		sps->Union.QuadBlockColl.quadFlagsWanted = QUADBLOCK_FLAG_GROUND;
+		sps->Union.QuadBlockColl.quadFlagsIgnored = QUADBLOCK_FLAG_NO_COLLISION_RESPONSE;
+		sps->Union.QuadBlockColl.searchFlags = COLL_SEARCH_HIGH_LOD;
+		COLL_SearchBSP_CallbackQUADBLK(&top, &bottom, sps, 0);
+		if (sps->boolDidTouchQuadblock != 0 && sps->hit.ptrQuadblock != NULL && (sps->hit.ptrQuadblock->quadFlags & QUADBLOCK_FLAG_KILL_PLANE) == 0)
+		{
+			*groundY = sps->Union.QuadBlockColl.hitPos.y;
+			*normal = sps->hit.plane.normal;
+			*quad = sps->hit.ptrQuadblock;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static s32 CtruNav_UpDot(s32 pitch, s32 yaw, s32 roll, const SVec3 *normal)
+{
+	SVec3 rot = {.x = (s16)(pitch << 4), .y = (s16)(yaw << 4), .z = (s16)(roll << 4)};
+	MATRIX m;
+	ConvertRotToMatrix(&m, &rot);
+	return (s16)CTR_ReadU16LE(&m.m[0][1]) * normal->x + (s16)CTR_ReadU16LE(&m.m[1][1]) * normal->y + (s16)CTR_ReadU16LE(&m.m[2][1]) * normal->z;
+}
+
+/* The pitch and roll bytes that stand a kart facing yaw on the ground's normal. */
+static void CtruNav_Tilt(struct NavFrame *f, const SVec3 *normal)
+{
+	SVec3 flat = {.x = 0, .y = (s16)(f->rot[1] << 4), .z = 0};
+	MATRIX m;
+	s32 local[3], bestDot = -0x7fffffff, bestPitch = 0, bestRoll = 0;
+	ConvertRotToMatrix(&m, &flat);
+	/* The normal in the kart's yaw-only frame (the matrix's transpose). */
+	for (int j = 0; j < 3; j++)
+		local[j] = ((s16)CTR_ReadU16LE(&m.m[0][j]) * normal->x + (s16)CTR_ReadU16LE(&m.m[1][j]) * normal->y + (s16)CTR_ReadU16LE(&m.m[2][j]) * normal->z) >> 12;
+	for (int sign = 0; sign < 4; sign++)
+	{
+		s32 pitch = ratan2((sign & 1) ? -local[2] : local[2], local[1]) >> 4;
+		s32 roll = ratan2((sign & 2) ? -local[0] : local[0], local[1]) >> 4;
+		s32 dot = CtruNav_UpDot(pitch, f->rot[1], roll, normal);
+		if (dot > bestDot)
+		{
+			bestDot = dot;
+			bestPitch = pitch;
+			bestRoll = roll;
+		}
+	}
+	for (int step = 0; step < 9; step++)
+	{
+		s32 pitch = bestPitch + step / 3 - 1, roll = bestRoll + step % 3 - 1;
+		s32 dot = CtruNav_UpDot(pitch, f->rot[1], roll, normal);
+		if (dot > bestDot)
+		{
+			bestDot = dot;
+			bestPitch = pitch;
+			bestRoll = roll;
+		}
+	}
+	f->rot[0] = (u8)bestPitch;
+	f->rot[2] = (u8)bestRoll;
+}
+
+static int CtruNav_Build(const struct Level *lev)
+{
+	const struct CheckpointNode *cp = lev->ptr_restart_points;
+	u8 order[256];
+	s32 seen[8] = {0}, count = 0, total = 0, step, samples = 0, start = 0, best;
+
+	if (cp == NULL || lev->cnt_restart_points < 3 || lev->cnt_restart_points > 255)
+		return 0;
+	/* The forward loop from checkpoint 0; branches (shortcuts) are left out. */
+	for (int i = 0; i != 0xff && i < lev->cnt_restart_points && !(seen[i >> 5] & (1 << (i & 31)));)
+	{
+		seen[i >> 5] |= 1 << (i & 31);
+		order[count++] = (u8)i;
+		i = cp[i].nextIndex_forward;
+	}
+	if (count < 3)
+		return 0;
+	for (int i = 0; i < count; i++)
+	{
+		const SVec3 *a = &cp[order[i]].pos, *b = &cp[order[(i + 1) % count]].pos;
+		total += CtruNav_Length(b->x - a->x, b->y - a->y, b->z - a->z);
+	}
+	step = (total / CTRU_NAV_STEP < CTRU_NAV_MAX - count) ? CTRU_NAV_STEP : total / (CTRU_NAV_MAX - count) + 1;
+
+	for (int i = 0; i < count; i++)
+	{
+		const SVec3 *p0 = &cp[order[(i + count - 1) % count]].pos, *p1 = &cp[order[i]].pos;
+		const SVec3 *p2 = &cp[order[(i + 1) % count]].pos, *p3 = &cp[order[(i + 2) % count]].pos;
+		s32 pieces = (CtruNav_Length(p2->x - p1->x, p2->y - p1->y, p2->z - p1->z) + step / 2) / step;
+		if (pieces < 1)
+			pieces = 1;
+		for (int k = 0; k < pieces && samples < CTRU_NAV_MAX; k++, samples++)
+		{
+			s32 t = (k << 12) / pieces;
+			s_ctruNavCentre[samples].x = CtruNav_Spline(p0->x, p1->x, p2->x, p3->x, t);
+			s_ctruNavCentre[samples].y = CtruNav_Spline(p0->y, p1->y, p2->y, p3->y, t);
+			s_ctruNavCentre[samples].z = CtruNav_Spline(p0->z, p1->z, p2->z, p3->z, t);
+			s_ctruNavSegment[samples] = order[i];
+		}
+	}
+	if (samples < 3)
+		return 0;
+
+	/* Frame 0 a little past the pole position. */
+	best = 0x7fffffff;
+	for (int i = 0; i < samples; i++)
+	{
+		s32 d = CtruNav_Length(s_ctruNavCentre[i].x - lev->DriverSpawn[0].pos.x, 0, s_ctruNavCentre[i].z - lev->DriverSpawn[0].pos.z);
+		if (d < best)
+		{
+			best = d;
+			start = i;
+		}
+	}
+	start = (start + (CTRU_NAV_LEAD + step - 1) / step) % samples;
+
+	for (int path = 0; path < 3; path++)
+	{
+		struct CtruNavPath *nav = &s_ctruNav[path];
+		memset(&nav->header, 0, sizeof(nav->header));
+		for (int n = 0; n < samples; n++)
+		{
+			int i = (start + n) % samples;
+			const SVec3 *prev = &s_ctruNavCentre[(i + samples - 1) % samples], *next = &s_ctruNavCentre[(i + 1) % samples];
+			s32 tx = next->x - prev->x, tz = next->z - prev->z, tl = CtruNav_Length(tx, 0, tz);
+			struct NavFrame *f = &nav->frame[n];
+			s16 x = s_ctruNavCentre[i].x, y = s_ctruNavCentre[i].y, z = s_ctruNavCentre[i].z, groundY = y;
+			SVec3 normal = {.x = 0, .y = 0x1000, .z = 0};
+			struct QuadBlock *quad = NULL;
+			int found = 0;
+
+			memset(f, 0, sizeof(*f));
+			/* Side paths step aside on the track; half as far, then the middle, where the ground runs out. */
+			for (s32 side = (path - 1) * CTRU_NAV_SIDE; !found; side /= 2)
+			{
+				s16 sx = x, sz = z;
+				if (tl != 0)
+				{
+					sx = (s16)(x - (s32)((s64)side * tz / tl));
+					sz = (s16)(z + (s32)((s64)side * tx / tl));
+				}
+				found = CtruNav_Ground(sx, y, sz, &groundY, &normal, &quad);
+				if (found || side == 0)
+				{
+					f->pos.x = sx;
+					f->pos.z = sz;
+					break;
+				}
+			}
+			f->pos.y = found ? groundY : y;
+			f->flags = (s16)(found ? (quad->terrain_type & 0xf) << 3 : 0);
+			f->goBackCount = found ? quad->checkpointIndex : s_ctruNavSegment[i];
+			f->pathChangeOpcode = (s16)((((path + 1) % 3) << 10) | n);
+			f->specialBits = 0;
+			s_ctruNavNormal[n] = normal;
+		}
+		/* Distances, heading and slope to the next frame, then the tilt that heading needs. */
+		for (int n = 0; n < samples; n++)
+		{
+			struct NavFrame *cur = &nav->frame[n], *nxt = &nav->frame[(n + 1) % samples];
+			s32 dx = nxt->pos.x - cur->pos.x, dy = nxt->pos.y - cur->pos.y, dz = nxt->pos.z - cur->pos.z;
+			cur->distToNextNavXZ = (s16)CtruNav_Length(dx, 0, dz);
+			cur->distToNextNavXYZ = (s16)CtruNav_Length(dx, dy, dz);
+			cur->rot[1] = (u8)((ratan2(-dx, -dz) + 0x800) >> 4);
+			cur->rot[3] = (u8)(ratan2(dy << 12, cur->distToNextNavXZ << 12) >> 4);
+			CtruNav_Tilt(cur, &s_ctruNavNormal[n]);
+		}
+		memset(&nav->frame[CTRU_NAV_MAX], 0, sizeof(nav->frame[CTRU_NAV_MAX]));
+		nav->header.magicNumber = CTRU_NAV_MAGIC;
+		nav->header.numPoints = (s16)samples;
+		nav->header.posY_firstNode = nav->frame[0].pos.y;
+	}
+	Platform_Log("[ctru] level %d: generated AI paths, %d frames from %d checkpoints\n", (int)sdata->gGT->levelID, (int)samples, (int)count);
+	return 1;
+}
+
+/* A generated path for this level, or NULL. */
+struct NavHeader *CTRU_NavGen_Path(int index)
+{
+	const struct Level *lev = sdata->gGT->level1;
+	int enabled = g_ctrUnlimited;
+#ifdef CTR_BEHOST
+	/* BEHOST_NAVGEN builds them on retail tracks too, to compare with the authored paths. */
+	if (getenv("BEHOST_NAVGEN"))
+		enabled = 1;
+#endif
+	if (!enabled || lev == NULL || index < 0 || index > 2 || (sdata->gGT->gameMode1 & BATTLE_MODE) != 0)
+		return NULL;
+	/* BOTS_InitNavPath asks for paths 0, 1 and 2 at each level's start. */
+	if (index == 0)
+		s_ctruNavReady = CtruNav_Build(lev);
+	return s_ctruNavReady ? &s_ctruNav[index].header : NULL;
+}

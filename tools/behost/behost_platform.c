@@ -198,7 +198,29 @@ static void Bh_WatchQuadBlock(const char *where, const void *tick)
 		s_order = order;
 	}
 }
-void Platform_WatchStage(const char *stage) { Bh_WatchList(stage); Bh_WatchQuadBlock(stage, NULL); s_bhStage = stage; }
+/* BEHOST_RACELOG: every driver's lap, path frame and place every 600 frames. */
+static void Bh_RaceReport(void)
+{
+	static int s_last;
+	if (s_bhFrame - s_last < 600)
+		return;
+	s_last = s_bhFrame;
+	if (getenv("BEHOST_RACELOG") && sdata && sdata->gGT && sdata->gGT->level1)
+	{
+		struct GameTracker *g = sdata->gGT;
+		for (int i = 0; i < 8; i++)
+		{
+			struct Driver *d = g->drivers[i];
+			if (d == NULL)
+				continue;
+			Platform_Log("[race] frame %d level %d driver %d bot %d path %d navframe %d lap %d dist %d pos %d %d %d speed %d place %d\n", s_bhFrame, (int)g->levelID, i,
+			             (d->actionsFlagSet & ACTION_BOT) != 0, (int)d->botData.botPath,
+			             (d->actionsFlagSet & ACTION_BOT) ? (int)(d->botData.botNavFrame - sdata->NavPath_ptrNavFrameArray[d->botData.botPath]) : -1, (int)d->lapIndex,
+			             (int)d->distanceToFinish_curr, (int)(d->posCurr.x >> 8), (int)(d->posCurr.y >> 8), (int)(d->posCurr.z >> 8), (int)d->speedApprox, (int)d->driverRank);
+		}
+	}
+}
+void Platform_WatchStage(const char *stage) { Bh_WatchList(stage); Bh_WatchQuadBlock(stage, NULL); Bh_RaceReport(); s_bhStage = stage; }
 void Platform_WatchTick(const void *tick) { Bh_WatchQuadBlock(NULL, tick); }
 void Platform_WatchBeat(void) {}
 

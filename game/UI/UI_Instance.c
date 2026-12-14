@@ -205,7 +205,13 @@ struct Instance *UI_INSTANCE_BirthWithThread(int modelID, int tickFunc, int hudS
 		}
 		else
 		{
-			s32 xRot = ratan2(inst->matrix.t[1], inst->matrix.t[2]);
+			s32 xRot;
+			// CTR Unlimited's side-by-side 2P (ModSDK USE_NEW2P, UI_07): the HUD
+			// models' tilt toward a view four thirds as tall for its width.
+			if (g_ctrUnlimited && (sdata->gGT->numPlyrCurrGame == 2))
+				xRot = ratan2((inst->matrix.t[1] * 4) / 3, inst->matrix.t[2]);
+			else
+				xRot = ratan2(inst->matrix.t[1], inst->matrix.t[2]);
 			rot.x = -(s16)xRot;
 		}
 		rot.y = 0;

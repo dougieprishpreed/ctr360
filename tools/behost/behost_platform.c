@@ -462,10 +462,98 @@ void NativeRenderer_SetPSXTextureOutputSTP(int enabled) { BH_CALL("stpout", enab
 void NativeRenderer_SetPSXDrawMaskSet(int maskSet) { BH_CALL("mask", maskSet); }
 /* BEHOST_DRAWLOG: vertices uploaded and draws per frame (the console renderer's per-frame rings). */
 void NativeRenderer_UpdateVertexBuffer(const GrVertex *v, int count) { s_bhVertices = v; s_bhVertexCount = count; s_bhFrameVerts += (unsigned)count; }
+/* BEHOST_COVERAGE: every triangle drawn is filled into a VRAM-sized mask; at the
+ * end of each frame the drawn 512x216 view counts the pixels nothing covered
+ * (where the console shows the clear colour). */
+static u8 s_bhCov[512][1024];
+static unsigned s_bhCovFrames, s_bhCovHoleFrames, s_bhCovMax, s_bhCovSaved;
+static unsigned long s_bhCovSum;
+static void Bh_CovTriangle(const GrVertex *a)
+{
+	int x0 = a[0].x, y0 = a[0].y, x1 = a[1].x, y1 = a[1].y, x2 = a[2].x, y2 = a[2].y;
+	int minx = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2), maxx = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
+	int miny = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2), maxy = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
+	long area = (long)(x1 - x0) * (y2 - y0) - (long)(x2 - x0) * (y1 - y0);
+	int x, y;
+	if (area == 0) return;
+	if (minx < 0) minx = 0;
+	if (miny < 0) miny = 0;
+	if (maxx > 1023) maxx = 1023;
+	if (maxy > 511) maxy = 511;
+	for (y = miny; y <= maxy; y++)
+		for (x = minx; x <= maxx; x++)
+		{
+			/* pixel centres, both windings; edges count as covered */
+			long px = 2 * x + 1, py = 2 * y + 1;
+			long e0 = (long)(2 * x1 - 2 * x0) * (py - 2 * y0) - (long)(2 * y1 - 2 * y0) * (px - 2 * x0);
+			long e1 = (long)(2 * x2 - 2 * x1) * (py - 2 * y1) - (long)(2 * y2 - 2 * y1) * (px - 2 * x1);
+			long e2 = (long)(2 * x0 - 2 * x2) * (py - 2 * y2) - (long)(2 * y0 - 2 * y2) * (px - 2 * x2);
+			if ((e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0))
+				s_bhCov[y][x] = 1;
+		}
+}
+static void Bh_CovFrameEnd(void)
+{
+	static int s_on = -1;
+	unsigned holes[2] = {0, 0}, best;
+	int r, x, y, base;
+	if (s_on < 0) s_on = getenv("BEHOST_COVERAGE") != NULL;
+	if (!s_on) return;
+	if (getenv("BEHOST_CAMBOT") && sdata && sdata->gGT && sdata->gGT->drivers[1])
+		sdata->gGT->cameraDC[0].driverToFollow = sdata->gGT->drivers[1];
+	for (r = 0; r < 2; r++)
+		for (y = r * 256; y < r * 256 + 216; y++)
+			for (x = 0; x < 512; x++)
+				holes[r] += !s_bhCov[y][x];
+	r = holes[0] < holes[1] ? 0 : 1;
+	best = holes[r];
+	base = r * 256;
+	/* only race frames with a drawn view (a mostly empty buffer is a load or fade) */
+	if (sdata && sdata->gGT && sdata->gGT->levelID < 25 && best < 512 * 216 / 4)
+	{
+		s_bhCovFrames++;
+		s_bhCovSum += best;
+		if (best >= 16) s_bhCovHoleFrames++;
+		if (best > s_bhCovMax) s_bhCovMax = best;
+		if (best >= 64 && s_bhCovSaved < 12 && (s_bhFrame % 20) == 0)
+		{
+			char path[512];
+			FILE *f;
+			snprintf(path, sizeof(path), "%s/cov_%05d.pgm", getenv("BEHOST_ROOT") ? getenv("BEHOST_ROOT") : ".", s_bhFrame);
+			f = fopen(path, "wb");
+			if (f)
+			{
+				fprintf(f, "P5 512 216 255\n");
+				for (y = 0; y < 216; y++)
+					for (x = 0; x < 512; x++)
+						fputc(s_bhCov[base + y][x] ? 40 : 255, f);
+				fclose(f);
+				s_bhCovSaved++;
+				{
+					struct Driver *d = sdata->gGT->cameraDC[0].driverToFollow;
+					Platform_Log("[cov] frame %d holes %u saved %s camera-driver pos %d %d %d\n", s_bhFrame, best, path, d ? d->posCurr.x >> 8 : 0, d ? d->posCurr.y >> 8 : 0, d ? d->posCurr.z >> 8 : 0);
+				}
+			}
+		}
+		if (s_bhCovFrames == 600)
+		{
+			Platform_Log("[cov] level %d frames %u with holes(>=16 px) %u avg uncovered %lu max %u\n", (int)sdata->gGT->levelID, s_bhCovFrames, s_bhCovHoleFrames, s_bhCovSum / s_bhCovFrames, s_bhCovMax);
+			s_bhCovFrames = s_bhCovHoleFrames = s_bhCovMax = 0;
+			s_bhCovSum = 0;
+		}
+	}
+	memset(s_bhCov, 0, sizeof(s_bhCov));
+}
 void NativeRenderer_DrawTriangles(int first, int triangles)
 {
 	int i, end = first + triangles * 3;
 	s_bhFrameDraws++;
+	if (getenv("BEHOST_COVERAGE") && s_bhVertices && first >= 0 && first + triangles * 3 <= s_bhVertexCount)
+	{
+		int t;
+		for (t = 0; t < triangles; t++)
+			Bh_CovTriangle(&s_bhVertices[first + t * 3]);
+	}
 	if (getenv("BEHOST_SEAMCENSUS") && s_bhVertices && first >= 0 && first + triangles * 3 <= s_bhVertexCount && s_bhSeamPass != 2)
 	{
 		int t;
@@ -705,6 +793,7 @@ static void Bh_EndFrame(void)
 	if (s_bhFrameDraws > s_bhMaxDraws) s_bhMaxDraws = s_bhFrameDraws;
 	s_bhSumVerts += s_bhFrameVerts; s_bhSumDraws += s_bhFrameDraws; s_bhDrawFrames++;
 	s_bhFrameVerts = s_bhFrameDraws = 0;
+	Bh_CovFrameEnd();
 	Bh_Init(&s_bhCmd);
 	s_bhCalls = 0;
 	if (s_bhFrameLimit > 0 && s_bhFrame >= s_bhFrameLimit)

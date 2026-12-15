@@ -139,6 +139,21 @@ void MainFrame_ResetDB(struct GameTracker *gGT)
 
 	db = gGT->backBuffer;
 	db->blurCameraMask = 0;
+#ifdef CTR_BEHOST
+	if (getenv("BEHOST_PVSCENSUS") && (db->primMem.start != NULL))
+	{
+		/* Peak primitive-buffer use per 600 frames, against its size and guard. */
+		static u32 s_peak, s_frames, s_overGuard;
+		u32 used = (u32)((char *)db->primMem.cursor - (char *)db->primMem.start);
+		if (used > s_peak) s_peak = used;
+		if ((char *)db->primMem.cursor >= (char *)db->primMem.guardEnd) s_overGuard++;
+		if (++s_frames == 600)
+		{
+			Platform_Log("[prim] level %d peak %u of %u bytes, frames at the guard %u\n", (int)sdata->gGT->levelID, s_peak, db->primMem.capacityBytes, s_overGuard);
+			s_peak = s_frames = s_overGuard = 0;
+		}
+	}
+#endif
 	db->primMem.cursor = db->primMem.start;
 	db->primMem.primitiveCount = 0;
 	db->otMem.cursor = db->otMem.start;
@@ -773,6 +788,120 @@ static void MainFrame_OrPackedVisList(int *dst, void *src, int byteCount)
 	CTR_unknownMaybeThunk2(dst, (void *)(srcWord & ~(u32)3));
 }
 
+#ifdef CTR_BEHOST
+#include <stdlib.h>
+static int MainFrame_BehostPairCmp(const void *a, const void *b)
+{
+	u32 x = *(const u32 *)a, y = *(const u32 *)b;
+	return (x > y) - (x < y);
+}
+
+/* BEHOST_PVSCENSUS: how complete each quadblock's visible-face list is: does it
+ * hold the quadblock itself and every quadblock sharing a corner vertex? */
+static void MainFrame_BehostPvsCensus(struct Level *level)
+{
+	static const struct Level *s_done;
+	struct mesh_info *mesh;
+	int n, words, q, k, withPvs = 0, distinct = 0, selfMiss = 0, pairs = 0, pairMiss = 0, quadsMissing = 0;
+	long setBits = 0;
+	u32 *bits, *corner;
+	int *missOf;
+
+	if (!getenv("BEHOST_PVSCENSUS") || (level == NULL) || (s_done == level) || (level->ptr_mesh_info == NULL))
+		return;
+	s_done = level;
+	mesh = level->ptr_mesh_info;
+	n = mesh->numQuadBlock;
+	words = (n + 31) >> 5;
+	bits = (u32 *)calloc((size_t)n * words + 64, 4);
+	corner = (u32 *)malloc((size_t)n * 4 * 4);
+	missOf = (int *)calloc((size_t)n, sizeof(int));
+	for (q = 0; q < n; q++)
+	{
+		struct PVS *pvs = mesh->ptrQuadBlockArray[q].pvs;
+		u32 *row = &bits[(size_t)q * words];
+		int j;
+		for (k = 0; k < 4; k++)
+			corner[q * 4 + k] = ((u32)mesh->ptrQuadBlockArray[q].index[k] << 16) | (u32)q;
+		if ((pvs == NULL) || (pvs->visFaceSrc == NULL))
+			continue;
+		withPvs++;
+		for (j = 0; j < q; j++)
+			if (mesh->ptrQuadBlockArray[j].pvs == pvs)
+				break;
+		if (j == q)
+			distinct++;
+		{
+			int tmp[words + 16];
+			memset(tmp, 0, sizeof(tmp));
+			MainFrame_ReplacePackedVisList(tmp, pvs->visFaceSrc, words << 2);
+			for (k = 0; k < words; k++)
+			{
+				row[k] = CTR_ReadU32LE(&tmp[k]);
+				setBits += __builtin_popcount(row[k]);
+			}
+		}
+		row[words - 1] |= 0; /* keep */
+		if (!(row[q >> 5] & (1u << (q & 31))))
+			selfMiss++;
+		row[words] = 1; /* has a list */
+	}
+	qsort(corner, (size_t)n * 4, 4, MainFrame_BehostPairCmp);
+	for (k = 0; k < n * 4;)
+	{
+		int e = k, a, b;
+		while ((e < n * 4) && ((corner[e] >> 16) == (corner[k] >> 16)))
+			e++;
+		for (a = k; a < e; a++)
+			for (b = k; b < e; b++)
+			{
+				int qa = (int)(corner[a] & 0xffff), qb = (int)(corner[b] & 0xffff);
+				u32 *row = &bits[(size_t)qa * words];
+				if ((qa == qb) || (mesh->ptrQuadBlockArray[qa].pvs == NULL) || (mesh->ptrQuadBlockArray[qa].pvs->visFaceSrc == NULL))
+					continue;
+				pairs++;
+				if (!(row[qb >> 5] & (1u << (qb & 31))))
+				{
+					pairMiss++;
+					missOf[qa]++;
+				}
+			}
+		k = e;
+	}
+	for (q = 0; q < n; q++)
+		quadsMissing += (missOf[q] != 0);
+	{
+		/* Quadblock sizes: the largest extent of each quadblock's nine vertices. */
+		int big[5] = {0, 0, 0, 0, 0}, maxExt = 0;
+		for (q = 0; q < n; q++)
+		{
+			const struct QuadBlock *qb = &mesh->ptrQuadBlockArray[q];
+			int lo[3] = {0x7fff, 0x7fff, 0x7fff}, hi[3] = {-0x8000, -0x8000, -0x8000}, ext = 0, a;
+			for (k = 0; k < 9; k++)
+			{
+				const SVec3 *p = &mesh->ptrVertexArray[qb->index[k]].pos;
+				int c[3] = {p->x, p->y, p->z};
+				for (a = 0; a < 3; a++)
+				{
+					if (c[a] < lo[a]) lo[a] = c[a];
+					if (c[a] > hi[a]) hi[a] = c[a];
+				}
+			}
+			for (a = 0; a < 3; a++)
+				if (hi[a] - lo[a] > ext) ext = hi[a] - lo[a];
+			if (ext > maxExt) maxExt = ext;
+			big[(ext > 8192) ? 4 : (ext > 4096) ? 3 : (ext > 2048) ? 2 : (ext > 1024) ? 1 : 0]++;
+		}
+		Platform_Log("[pvs] level %d quadblock extent <=1024 %d, 1025-2048 %d, 2049-4096 %d, 4097-8192 %d, >8192 %d, max %d\n", (int)sdata->gGT->levelID, big[0], big[1], big[2], big[3], big[4], maxExt);
+	}
+	Platform_Log("[pvs] level %d quads %d with lists %d distinct %d avg visible %ld self missing %d corner-neighbour pairs %d missing %d (quads with a missing neighbour %d)\n",
+	             (int)sdata->gGT->levelID, n, withPvs, distinct, withPvs ? setBits / withPvs : 0, selfMiss, pairs, pairMiss, quadsMissing);
+	free(bits);
+	free(corner);
+	free(missOf);
+}
+#endif
+
 static int MainFrame_VisMemHasQuad(const int *visFaceList, const struct QuadBlock *quad, const struct mesh_info *mesh)
 {
 	int quadIndex = (int)(quad - mesh->ptrQuadBlockArray);
@@ -820,6 +949,9 @@ void MainFrame_VisMemFullFrame(struct GameTracker *gGT, struct Level *level)
 	{
 		return;
 	}
+#ifdef CTR_BEHOST
+	MainFrame_BehostPvsCensus(level);
+#endif
 
 	/* CTR Unlimited: each view rebuilds player 1's lists as it draws
 	 * (RenderAllLevelGeometry_EachViewAs1P); the 1P level files have no others. */

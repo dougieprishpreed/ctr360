@@ -39,6 +39,10 @@ void LOAD_HubSwapPtrs(struct GameTracker *gGT)
 		return;
 	}
 
+	/* CTR Unlimited runs its level hook on the hub becoming level1
+	 * (mod SCUS 0x80031ae4). */
+	CTRU_OnLevelLoaded(gGT->level2);
+
 	oldLev1 = gGT->level1;
 	oldVisMem1 = gGT->visMem1;
 	oldVisMem2 = gGT->visMem2;

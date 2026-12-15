@@ -42,8 +42,10 @@ static void CTRU_SpreadStartGrid(struct Level *level)
 	}
 }
 
-/* 0x80704014: the mod's level hook, run when a level's pointers are patched
- * (LOAD_Callback_PatchMem) and by the adventure hub's loader. */
+/* 0x80704014: the mod's level hook. The mod calls it from loading stage 7 with
+ * each level the stages load (LOAD_TenStages) and from the hub pointer swap with
+ * the hub becoming level1 (LOAD_HubSwapPtrs), so a hub can pass through it more
+ * than once: everything it does is safe to repeat. */
 void CTRU_OnLevelLoaded(struct Level *level)
 {
 	struct GameTracker *gGT = sdata->gGT;
@@ -59,6 +61,10 @@ void CTRU_OnLevelLoaded(struct Level *level)
 	}
 #endif
 
+#ifdef CTR_BEHOST
+	Platform_Log("[ctru] level hook: levelID %d gameMode1 %08x players %d spawn1 %d %d %d\n", (int)gGT->levelID, (unsigned)gGT->gameMode1,
+	             (int)gGT->numPlyrCurrGame, level->DriverSpawn[1].pos.x, level->DriverSpawn[1].pos.y, level->DriverSpawn[1].pos.z);
+#endif
 	/* The mod spreads the grid when two or more players race: its custom tracks
 	 * carry no AI paths, so nothing else shares the start. The port generates
 	 * paths (CTRU_NavGen.c), so arcade races start eight karts there: they take

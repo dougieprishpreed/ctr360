@@ -521,6 +521,11 @@ int LOAD_TenStages(struct GameTracker *gGT, int loadingStage, struct BigHeader *
 		struct Level *lev = sdata->ptrLevelFile;
 
 		gGT->level1 = lev;
+
+		/* CTR Unlimited calls its level hook here (mod SCUS 0x80033338), for every
+		 * level the stages load; the hub swap calls it for the other hub. */
+		CTRU_OnLevelLoaded(lev);
+
 		gGT->visMem1 = lev->visMem;
 
 		if (lev != 0)

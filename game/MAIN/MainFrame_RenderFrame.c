@@ -1048,9 +1048,16 @@ static void RenderAllLevelGeometry_EachViewAs1P(struct GameTracker *gGT, struct 
 		                                           gGT->visMem1->bspList[0], 1);
 		DrawLevelOvr1P(&gGT->LevRenderLists[0], pushBuffer, (struct BSP *)ptr_mesh_info, &gGT->backBuffer->primMem, gGT->visMem1->visFaceList[0],
 		               level1->ptr_tex_waterEnvMap);
+#ifdef CTR_BEHOST
+		if (!getenv("BEHOST_NOSKY")) /* coverage tests: level geometry only */
+#endif
 		DrawSky_Full(level1->ptr_skybox, pushBuffer, &gGT->backBuffer->primMem);
 
-		if ((level1->configFlags & 1) != 0)
+		if ((level1->configFlags & 1) != 0
+#ifdef CTR_BEHOST
+		    && !getenv("BEHOST_NOSKY")
+#endif
+		)
 		{
 			CAM_SkyboxGlow(&level1->glowGradient[0], pushBuffer, &gGT->backBuffer->primMem, &pushBuffer->ptrOT[0x3ff]);
 		}
@@ -1080,6 +1087,11 @@ void RenderAllLevelGeometry(struct GameTracker *gGT, struct Level *level1, struc
 	}
 
 	numPlyrCurrGame = gGT->numPlyrCurrGame;
+#if defined(CTR_NATIVE) && !defined(_XBOX) && !defined(CTR_BEHOST)
+	/* PC test aid: CTR_CAMBOT=1 puts player 1's camera on bot 1, to look around a track. */
+	if (getenv("CTR_CAMBOT") && gGT->drivers[1])
+		gGT->cameraDC[0].driverToFollow = gGT->drivers[1];
+#endif
 
 	if (g_ctrUnlimited)
 	{

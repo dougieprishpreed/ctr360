@@ -498,6 +498,52 @@ static void NativeGpu_CloseSeams(GrVertex *vertex, int count, const VERTTYPE *pr
 }
 #endif
 
+/* [graphics] psx_poly_limit (default 1). The PlayStation GPU does not draw a
+ * triangle 1024 or more pixels wide or 512 or more tall (a quad is two
+ * triangles, 0-1-2 and 1-2-3, each tested on its own). A polygon reaching
+ * close to the camera projects to the GTE's saturated -1024/+1023 range and
+ * hits that limit, so the original never showed it. Drawing it stretched one
+ * texture across the view (the green triangles on CTR Unlimited tracks).
+ * Seams lanes and all, an over-limit triangle becomes three copies of its
+ * first vertex: zero area. */
+int g_nativePsxPolyLimit = 1;
+unsigned g_nativePsxPolyLimitCulls;
+
+static void NativeGpu_ApplyPsxPolyLimit(GrVertex *vertex, int triangles)
+{
+#if !defined(_XBOX)
+	static int s_env = -1; /* test runs: CTR_PSX_POLY_LIMIT=0 turns it off */
+	if (s_env < 0)
+	{
+		s_env = getenv("CTR_PSX_POLY_LIMIT") != NULL;
+		if (s_env) g_nativePsxPolyLimit = atoi(getenv("CTR_PSX_POLY_LIMIT"));
+	}
+#endif
+	for (int t = 0; t < triangles; t++, vertex += 3)
+	{
+		int minX = vertex[0].x, maxX = vertex[0].x, minY = vertex[0].y, maxY = vertex[0].y;
+		for (int i = 1; i < 3; i++)
+		{
+			if (vertex[i].x < minX) minX = vertex[i].x;
+			if (vertex[i].x > maxX) maxX = vertex[i].x;
+			if (vertex[i].y < minY) minY = vertex[i].y;
+			if (vertex[i].y > maxY) maxY = vertex[i].y;
+		}
+		if (maxX - minX >= 1024 || maxY - minY >= 512)
+		{
+#if !defined(_XBOX)
+			if (s_env && g_nativePsxPolyLimitCulls < 4000)
+				Platform_Log("[polylimit] %s %d,%d %d,%d %d,%d page=%d\n", g_nativePsxPolyLimit ? "cull" : "over", vertex[0].x, vertex[0].y, vertex[1].x, vertex[1].y, vertex[2].x, vertex[2].y, vertex[0].page);
+#endif
+			g_nativePsxPolyLimitCulls++;
+			if (!g_nativePsxPolyLimit)
+				continue;
+			vertex[1] = vertex[0];
+			vertex[2] = vertex[0];
+		}
+	}
+}
+
 void MakeVertexTriangle(GrVertex *vertex, VERTTYPE *p0, VERTTYPE *p1, VERTTYPE *p2)
 {
 	assert(p0);
@@ -1832,6 +1878,7 @@ internal int ProcessFlatPoly(P_TAG *polyTag)
 		MakeTexcoordTriangleZero(firstVertex, 0);
 		MakeColourTriangle(firstVertex, shadeTexOn, &poly->r0, &poly->r0, &poly->r0);
 
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 1);
 		s_gpu.vertexIndex += 3;
 
 		return 4;
@@ -1852,6 +1899,7 @@ internal int ProcessFlatPoly(P_TAG *polyTag)
 			                     GET_TPAGE_DITHER(activeDrawEnv.tpage) || activeDrawEnv.dtd);
 			MakeColourTriangle(firstVertex, shadeTexOn, &poly->r0, &poly->r0, &poly->r0);
 
+			NativeGpu_ApplyPsxPolyLimit(firstVertex, 1);
 			s_gpu.vertexIndex += 3;
 		}
 		return 7;
@@ -1868,6 +1916,7 @@ internal int ProcessFlatPoly(P_TAG *polyTag)
 		MakeColourQuad(firstVertex, shadeTexOn, &poly->r0, &poly->r0, &poly->r0, &poly->r0);
 
 		TriangulateQuad();
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 2);
 
 		s_gpu.vertexIndex += 6;
 		return 5;
@@ -1886,6 +1935,7 @@ internal int ProcessFlatPoly(P_TAG *polyTag)
 		MakeColourQuad(firstVertex, shadeTexOn, &poly->r0, &poly->r0, &poly->r0, &poly->r0);
 
 		TriangulateQuad();
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 2);
 
 		s_gpu.vertexIndex += 6;
 
@@ -1914,6 +1964,7 @@ internal int ProcessGouraudPoly(P_TAG *polyTag)
 		MakeTexcoordTriangleZero(firstVertex, 1);
 		MakeColourTriangle(firstVertex, shadeTexOn, &poly->r0, &poly->r1, &poly->r2);
 
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 1);
 		s_gpu.vertexIndex += 3;
 
 		return 6;
@@ -1930,6 +1981,7 @@ internal int ProcessGouraudPoly(P_TAG *polyTag)
 		MakeTexcoordTriangle(firstVertex, &poly->u0, &poly->u1, &poly->u2, poly->tpage, poly->clut, GET_TPAGE_DITHER(activeDrawEnv.tpage) || activeDrawEnv.dtd);
 		MakeColourTriangle(firstVertex, shadeTexOn, &poly->r0, &poly->r1, &poly->r2);
 
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 1);
 		s_gpu.vertexIndex += 3;
 
 		return 9;
@@ -1946,6 +1998,7 @@ internal int ProcessGouraudPoly(P_TAG *polyTag)
 		MakeColourQuad(firstVertex, shadeTexOn, &poly->r0, &poly->r1, &poly->r3, &poly->r2);
 
 		TriangulateQuad();
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 2);
 
 		s_gpu.vertexIndex += 6;
 
@@ -1965,6 +2018,7 @@ internal int ProcessGouraudPoly(P_TAG *polyTag)
 		MakeColourQuad(firstVertex, shadeTexOn, &poly->r0, &poly->r1, &poly->r3, &poly->r2);
 
 		TriangulateQuad();
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 2);
 
 		s_gpu.vertexIndex += 6;
 

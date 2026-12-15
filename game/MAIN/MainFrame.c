@@ -149,7 +149,11 @@ void MainFrame_ResetDB(struct GameTracker *gGT)
 		if ((char *)db->primMem.cursor >= (char *)db->primMem.guardEnd) s_overGuard++;
 		if (++s_frames == 600)
 		{
+			extern unsigned g_bhNearStats[6];
 			Platform_Log("[prim] level %d peak %u of %u bytes, frames at the guard %u\n", (int)sdata->gGT->levelID, s_peak, db->primMem.capacityBytes, s_overGuard);
+			Platform_Log("[near] level %d per frame: faces with a near corner %u, dropped all-half-near %u, dropped window %u, dropped buffer full %u, records %u, clipped polygons %u\n", (int)sdata->gGT->levelID,
+			             g_bhNearStats[3] / 600, g_bhNearStats[0] / 600, g_bhNearStats[1] / 600, g_bhNearStats[2] / 600, g_bhNearStats[4] / 600, g_bhNearStats[5] / 600);
+			memset(g_bhNearStats, 0, sizeof(g_bhNearStats));
 			s_peak = s_frames = s_overGuard = 0;
 		}
 	}
@@ -790,6 +794,16 @@ static void MainFrame_OrPackedVisList(int *dst, void *src, int byteCount)
 
 #ifdef CTR_BEHOST
 #include <stdlib.h>
+struct BhEdge
+{
+	s16 a[3], b[3]; /* corner positions, a < b */
+	s16 m[3];       /* this quadblock's midpoint vertex on the edge */
+	int quad;
+};
+static int MainFrame_BehostEdgeCmp(const void *x, const void *y)
+{
+	return memcmp(x, y, 12);
+}
 static int MainFrame_BehostPairCmp(const void *a, const void *b)
 {
 	u32 x = *(const u32 *)a, y = *(const u32 *)b;
@@ -891,6 +905,69 @@ static void MainFrame_BehostPvsCensus(struct Level *level)
 				if (hi[a] - lo[a] > ext) ext = hi[a] - lo[a];
 			if (ext > maxExt) maxExt = ext;
 			big[(ext > 8192) ? 4 : (ext > 4096) ? 3 : (ext > 2048) ? 2 : (ext > 1024) ? 1 : 0]++;
+		}
+		{
+			/* Shared edges: each quadblock's edge midpoint vertex against the straight
+			 * midpoint of the edge's corners. Layout 0 1 / 2 3 corners, 4 = 0-1, 5 = 0-2,
+			 * 7 = 1-3, 8 = 2-3 (checked: retail deviations). */
+			static const u8 edgeDef[4][3] = {{0, 1, 4}, {0, 2, 5}, {1, 3, 7}, {2, 3, 8}};
+			struct BhEdge *e = (struct BhEdge *)malloc((size_t)n * 4 * sizeof(struct BhEdge));
+			int ne = 0, own[6] = {0, 0, 0, 0, 0, 0}, shared = 0, diffMid = 0, gap[6] = {0, 0, 0, 0, 0, 0}, i2, j;
+			for (q = 0; q < n; q++)
+				for (k = 0; k < 4; k++)
+				{
+					const struct QuadBlock *qb = &mesh->ptrQuadBlockArray[q];
+					const SVec3 *pa = &mesh->ptrVertexArray[qb->index[edgeDef[k][0]]].pos, *pb = &mesh->ptrVertexArray[qb->index[edgeDef[k][1]]].pos;
+					const SVec3 *pm = &mesh->ptrVertexArray[qb->index[edgeDef[k][2]]].pos;
+					s16 A[3] = {pa->x, pa->y, pa->z}, B[3] = {pb->x, pb->y, pb->z};
+					int dev = 0, c;
+					struct BhEdge *x = &e[ne++];
+					if (memcmp(A, B, 6) > 0)
+					{
+						memcpy(x->a, B, 6);
+						memcpy(x->b, A, 6);
+					}
+					else
+					{
+						memcpy(x->a, A, 6);
+						memcpy(x->b, B, 6);
+					}
+					x->m[0] = pm->x; x->m[1] = pm->y; x->m[2] = pm->z;
+					x->quad = q;
+					for (c = 0; c < 3; c++)
+					{
+						int d = 2 * x->m[c] - x->a[c] - x->b[c];
+						if (d < 0) d = -d;
+						if (d / 2 > dev) dev = d / 2;
+					}
+					own[dev == 0 ? 0 : dev < 8 ? 1 : dev < 32 ? 2 : dev < 128 ? 3 : dev < 512 ? 4 : 5]++;
+				}
+			qsort(e, (size_t)ne, sizeof(struct BhEdge), MainFrame_BehostEdgeCmp);
+			for (i2 = 0; i2 < ne; i2 = j)
+			{
+				for (j = i2 + 1; (j < ne) && (memcmp(&e[j], &e[i2], 12) == 0); j++)
+					;
+				if (j - i2 >= 2)
+				{
+					int a2, maxDev = 0, c;
+					shared++;
+					for (a2 = i2; a2 < j; a2++)
+					{
+						for (c = 0; c < 3; c++)
+						{
+							int d = 2 * e[a2].m[c] - e[a2].a[c] - e[a2].b[c];
+							if (d < 0) d = -d;
+							if (d / 2 > maxDev) maxDev = d / 2;
+						}
+						if (memcmp(e[a2].m, e[i2].m, 6) != 0)
+							diffMid++;
+					}
+					gap[maxDev == 0 ? 0 : maxDev < 8 ? 1 : maxDev < 32 ? 2 : maxDev < 128 ? 3 : maxDev < 512 ? 4 : 5]++;
+				}
+			}
+			Platform_Log("[edges] level %d edges %d midpoint off the line: 0 %d, 1-7 %d, 8-31 %d, 32-127 %d, 128-511 %d, 512+ %d\n", (int)sdata->gGT->levelID, ne, own[0], own[1], own[2], own[3], own[4], own[5]);
+			Platform_Log("[edges] level %d shared edges %d, sides with a different midpoint %d, worst midpoint offset per shared edge: 0 %d, 1-7 %d, 8-31 %d, 32-127 %d, 128-511 %d, 512+ %d\n", (int)sdata->gGT->levelID, shared, diffMid, gap[0], gap[1], gap[2], gap[3], gap[4], gap[5]);
+			free(e);
 		}
 		Platform_Log("[pvs] level %d quadblock extent <=1024 %d, 1025-2048 %d, 2049-4096 %d, 4097-8192 %d, >8192 %d, max %d\n", (int)sdata->gGT->levelID, big[0], big[1], big[2], big[3], big[4], maxExt);
 	}

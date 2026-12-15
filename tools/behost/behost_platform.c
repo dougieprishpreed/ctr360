@@ -501,10 +501,26 @@ static void Bh_CovFrameEnd(void)
 	if (!s_on) return;
 	if (getenv("BEHOST_CAMBOT") && sdata && sdata->gGT && sdata->gGT->drivers[1])
 		sdata->gGT->cameraDC[0].driverToFollow = sdata->gGT->drivers[1];
-	for (r = 0; r < 2; r++)
-		for (y = r * 256; y < r * 256 + 216; y++)
-			for (x = 0; x < 512; x++)
-				holes[r] += !s_bhCov[y][x];
+	/* BEHOST_NOSKY (no sky drawn): only the bottom 40% of the view counts, where
+	 * track, walls and karts fill the view behind a kart. */
+	{
+		int top = getenv("BEHOST_NOSKY") ? 130 : 0;
+		for (r = 0; r < 2; r++)
+			for (y = r * 256 + top; y < r * 256 + 216; y++)
+				for (x = 0; x < 512; x++)
+					holes[r] += !s_bhCov[y][x];
+		/* the drawn buffer is the one with level geometry over its top rows too */
+		if (top)
+		{
+			unsigned topFill[2] = {0, 0};
+			for (r = 0; r < 2; r++)
+				for (y = r * 256; y < r * 256 + 130; y++)
+					for (x = 0; x < 512; x += 4)
+						topFill[r] += s_bhCov[y][x];
+			r = topFill[0] >= topFill[1] ? 0 : 1;
+			holes[1 - r] = 0xffffffffu;
+		}
+	}
 	r = holes[0] < holes[1] ? 0 : 1;
 	best = holes[r];
 	base = r * 256;

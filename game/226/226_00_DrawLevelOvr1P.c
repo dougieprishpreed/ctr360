@@ -965,6 +965,15 @@ static struct DrawLevelOvr1PScratchVertex *DrawLevelOvr1P_GetScratchVertices(voi
 	return CTR_SCRATCHPAD_PTR(struct DrawLevelOvr1PScratchVertex, DRAW_LEVEL_OVR1P_PROJECTED_FRAME0_OFFSET);
 }
 
+#ifdef CTR_BEHOST
+/* BEHOST_PVSCENSUS: near-camera polygons this renderer drops, per kind:
+ * [0] every corner within half the near depth, [1] clip-record window miss,
+ * [2] clip buffer full, [3] faces with a corner nearer than the near depth. */
+unsigned g_bhNearStats[6];
+#define BH_NEAR_COUNT(i) (g_bhNearStats[i]++)
+#else
+#define BH_NEAR_COUNT(i) ((void)0)
+#endif
 static s32 DrawLevelOvr1P_GetDepthClipThreshold(void)
 {
 	return DrawLevelOvr1P_Scratch()->depthClipThreshold;
@@ -1027,7 +1036,12 @@ static int DrawLevelOvr1P_HasClipRecordSpace(u32 size)
 			Platform_Log("[behost] clip buffer full: level %d players %d capacity %d drops %d\n", (int)sdata->gGT->levelID, (int)sdata->gGT->numPlyrCurrGame, (int)(end - start), s_drops);
 	}
 #endif
-	return start != NULL && cursor != NULL && end != NULL && cursor >= start && cursor <= end && size <= (u32)(end - cursor);
+	if (!(start != NULL && cursor != NULL && end != NULL && cursor >= start && cursor <= end && size <= (u32)(end - cursor)))
+	{
+		BH_NEAR_COUNT(2);
+		return 0;
+	}
+	return 1;
 }
 
 static u8 DrawLevelOvr1P_MipsSubuSignBit(u32 lhs, u32 rhs)
@@ -1446,7 +1460,10 @@ static int DrawLevelOvr1P_IsProjectedTriOffscreen(struct PushBuffer *pb, const s
 
 static int DrawLevelOvr1P_IsProjectedFaceFullyNear(const struct DrawLevelOvr1PScratchVertex *projected, const int *indices)
 {
-	return projected[indices[0]].clipHalfNear && projected[indices[1]].clipHalfNear && projected[indices[2]].clipHalfNear && projected[indices[3]].clipHalfNear;
+	int fullyNear = projected[indices[0]].clipHalfNear && projected[indices[1]].clipHalfNear && projected[indices[2]].clipHalfNear && projected[indices[3]].clipHalfNear;
+	if (fullyNear)
+		BH_NEAR_COUNT(0);
+	return fullyNear;
 }
 
 static u32 DrawLevelOvr1P_GetProjectedNearMaskAtScratchOffset(const struct DrawLevelOvr1PScratchVertex *projected, const int *indices, u32 scratchOffset)
@@ -2252,6 +2269,7 @@ static int DrawLevelOvr1P_AreProjectedVerticesHalfNear(const struct DrawLevelOvr
 		}
 	}
 
+	BH_NEAR_COUNT(0);
 	return 1;
 }
 
@@ -2261,6 +2279,7 @@ static int DrawLevelOvr1P_HasProjectedVertexNear(const struct DrawLevelOvr1PScra
 	{
 		if (DrawLevelOvr1P_IsClipByteSet(projected[indices[vertexIndex]].clipNear))
 		{
+			BH_NEAR_COUNT(3);
 			return 1;
 		}
 	}
@@ -2427,6 +2446,7 @@ static int DrawLevelOvr1P_ShouldWriteRenderedClippedRecord(const struct DrawLeve
 		}
 	}
 
+	BH_NEAR_COUNT(1);
 	return 0;
 }
 
@@ -2502,7 +2522,7 @@ static int DrawLevelOvr1P_WriteRenderedClippedRecordAtOt(struct PushBuffer *pb, 
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
 	return 1;
 }
 
@@ -2542,7 +2562,7 @@ static int DrawLevelOvr1P_WriteWaterRenderedClippedRecordAtOt(struct PushBuffer 
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
 	return 1;
 }
 
@@ -2580,7 +2600,7 @@ static int Ovr226_800a34d4_WriteWaterRenderedClippedRecordAtOtEntry(struct PushB
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
 	return 1;
 }
 
@@ -2645,6 +2665,7 @@ static u32 DrawLevelOvr1P_StoreClipRecordUvScratch(const struct DrawLevelOvr1PSc
 
 static void DrawLevelOvr1P_WriteClipRecordGT3(POLY_GT3 *poly, const struct DrawLevelOvr1PScratchVertex *emit, u32 code, u32 uv0, u32 uv1, u32 uv2)
 {
+	BH_NEAR_COUNT(5);
 	CtrGpu_WriteColorCode(&poly->r0, DrawLevelOvr1P_GetClipRecordColorCode(&emit[0], code));
 	CtrGpu_WritePackedXY(&poly->x0, DrawLevelOvr1P_PackProjectedSxy(&emit[0]));
 	CtrGpu_WritePackedUVWord(&poly->u0, uv0);
@@ -4812,7 +4833,7 @@ static int Ovr226_800a4dcc_WriteGround4x1RenderedClippedRecordAtOtEntry(struct P
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
 	return 1;
 }
 
@@ -6138,7 +6159,7 @@ static int Ovr226_800a6d6c_WriteGround4x2RenderedClippedRecordAtOtEntry(struct P
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
 	return 1;
 }
 
@@ -6607,7 +6628,7 @@ static int Ovr226_800a898c_WriteDynamicRenderedClippedRecordAtOtEntry(struct Pus
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
 	return 1;
 }
 
@@ -7042,7 +7063,7 @@ static int Ovr226_800aa5ac_WriteQuad4x4RenderedClippedRecordAtOtEntry(struct Pus
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
 	return 1;
 }
 

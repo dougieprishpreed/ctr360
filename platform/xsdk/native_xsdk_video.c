@@ -552,6 +552,7 @@ static void XvCreatePasses(void)
     }
 }
 extern int g_nativeCloseSeams;
+extern int g_nativePsxPolyLimit;
 static void XvConfig(const char *section,const char *key,const char *value,void *context)
 {
     (void)context;
@@ -566,6 +567,7 @@ static void XvConfig(const char *section,const char *key,const char *value,void 
     if(!strcmp(key,"edge_aa"))xvEdgeAA=enabled;
     if(!strcmp(key,"widescreen"))g_nativeHDWidescreen=enabled;
     if(!strcmp(key,"close_seams"))g_nativeCloseSeams=enabled;
+    if(!strcmp(key,"psx_poly_limit"))g_nativePsxPolyLimit=enabled;
     if(!strcmp(key,"steady"))xvSteady=enabled;
 }
 int NativeRenderer_InitialiseRender(char *name,int width,int height,int fullscreen)
@@ -574,8 +576,8 @@ int NativeRenderer_InitialiseRender(char *name,int width,int height,int fullscre
     NativeConfig_Read("game:/ctr360.ini",XvConfig,NULL);
     VIDEO_MODE video={0};VdQueryVideoMode(&video);
     NativeHD_WidenSplitScreenHud();
-    Platform_Log("[graphics] interpolation=%d steady=%d texture_filter=%d edge_aa=%d widescreen=%d close_seams=%d output=%ux%u%s self_test=%d screenshot=%d\n",
-        g_nativeHDEnableInterpolation,xvSteady,g_cfg_bilinearFiltering,xvEdgeAA,g_nativeHDWidescreen,g_nativeCloseSeams,
+    Platform_Log("[graphics] interpolation=%d steady=%d texture_filter=%d edge_aa=%d widescreen=%d close_seams=%d psx_poly_limit=%d output=%ux%u%s self_test=%d screenshot=%d\n",
+        g_nativeHDEnableInterpolation,xvSteady,g_cfg_bilinearFiltering,xvEdgeAA,g_nativeHDWidescreen,g_nativeCloseSeams,g_nativePsxPolyLimit,
         (unsigned)video.display_width,(unsigned)video.display_height,video.is_widescreen?" widescreen":"",xvSelfTest,xvScreenshots);
     const char *instanceExtensions[]={VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_DISPLAY_EXTENSION_NAME};
     const char *deviceExtensions[]={VK_KHR_SWAPCHAIN_EXTENSION_NAME};

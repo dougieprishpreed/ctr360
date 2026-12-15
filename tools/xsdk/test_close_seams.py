@@ -124,6 +124,13 @@ int main(void)
     static const int least[4][2] = {{0, 0}, {8, 0}, {8, 8}, {0, 8}};
     assert(!Make(v, small, 4));
     CheckGrowth(least, 4);
+    /* CTR Unlimited's lower floor: a 3 by 3 grows, a 2 by 3 keeps its corners. */
+    static const int ctruLeast[4][2] = {{0, 0}, {3, 0}, {3, 3}, {0, 3}};
+    static const int ctruSmall[4][2] = {{0, 0}, {2, 0}, {2, 3}, {0, 3}};
+    g_nativeCloseSeamsMinArea2 = NATIVE_GPU_SEAM_MIN_AREA2_CTRU;
+    CheckGrowth(ctruLeast, 4);
+    assert(!Make(v, ctruSmall, 4));
+    g_nativeCloseSeamsMinArea2 = NATIVE_GPU_SEAM_MIN_AREA2;
     /* Kept as drawn: translucent, the UI pass, off-screen, outside the level
      * drawer's prims, corners far out of range, and null polygons. */
     s_gpuPolyBlendsWhole = true; assert(!Make(v, square, 4)); s_gpuPolyBlendsWhole = false;
@@ -135,7 +142,7 @@ int main(void)
     static const int line[3][2] = {{0, 0}, {10, 0}, {20, 0}};
     assert(!Make(v, line, 3));
     g_nativeCloseSeams = 0; assert(!Make(v, square, 4));
-    puts("PASS: actual seam closing grows track polygons half a pixel along every edge in either winding, 45-degree and repeated corners included, a sliver's tip at most two pixels, and covers a one-pixel T-junction gap that was open; polygons under 8 by 8, wholly translucent, UI, off-screen, non-level, far-flung and null polygons and close_seams=0 kept");
+    puts("PASS: actual seam closing grows track polygons half a pixel along every edge in either winding, 45-degree and repeated corners included, a sliver's tip at most two pixels, and covers a one-pixel T-junction gap that was open; polygons under 8 by 8 (3 by 3 for CTR Unlimited), wholly translucent, UI, off-screen, non-level, far-flung and null polygons and close_seams=0 kept");
     return 0;
 }
 '''.replace('CODE', code)

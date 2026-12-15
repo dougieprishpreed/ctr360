@@ -198,6 +198,10 @@ static void Bh_WatchQuadBlock(const char *where, const void *tick)
 		s_order = order;
 	}
 }
+/* BEHOST_DRAWLOG counters (NativeRenderer_UpdateVertexBuffer / DrawTriangles). */
+static unsigned s_bhKindCount[4], s_bhKindVerts[4];
+static unsigned s_bhSeam[4], s_bhSeamTiny[6]; static int s_bhSeamPass;
+static unsigned s_bhFrameVerts, s_bhFrameDraws, s_bhMaxVerts, s_bhMaxDraws, s_bhSumVerts, s_bhSumDraws, s_bhDrawFrames;
 /* BEHOST_RACELOG: every driver's lap, path frame and place every 600 frames. */
 static void Bh_RaceReport(void)
 {
@@ -205,6 +209,20 @@ static void Bh_RaceReport(void)
 	if (s_bhFrame - s_last < 600)
 		return;
 	s_last = s_bhFrame;
+	if (getenv("BEHOST_DRAWLOG") && s_bhDrawFrames)
+	{
+		Platform_Log("[draws] frame %d level %d verts avg %u max %u draws avg %u max %u semi-trans texels none %u opaque %u stp %u both %u\n", s_bhFrame, (sdata && sdata->gGT) ? (int)sdata->gGT->levelID : -1,
+		             s_bhSumVerts / s_bhDrawFrames, s_bhMaxVerts, s_bhSumDraws / s_bhDrawFrames, s_bhMaxDraws,
+		             s_bhKindCount[0] / s_bhDrawFrames, s_bhKindCount[1] / s_bhDrawFrames, s_bhKindCount[2] / s_bhDrawFrames, s_bhKindCount[3] / s_bhDrawFrames);
+		memset(s_bhKindCount, 0, sizeof(s_bhKindCount));
+		if (getenv("BEHOST_SEAMCENSUS"))
+			Platform_Log("[seams] triangles/frame grown %u ungrown: tiny(<32 px) %u small(<128) %u larger %u\n", s_bhSeam[0] / s_bhDrawFrames, s_bhSeam[1] / s_bhDrawFrames, s_bhSeam[2] / s_bhDrawFrames, s_bhSeam[3] / s_bhDrawFrames);
+		if (getenv("BEHOST_SEAMCENSUS"))
+			Platform_Log("[seams] ungrown by twice-area: 0 %u, 1-7 %u, 8-15 %u, 16-31 %u, 32-63 %u\n", s_bhSeamTiny[0] / s_bhDrawFrames, s_bhSeamTiny[1] / s_bhDrawFrames,
+			             s_bhSeamTiny[2] / s_bhDrawFrames, s_bhSeamTiny[3] / s_bhDrawFrames, s_bhSeamTiny[4] / s_bhDrawFrames);
+		memset(s_bhSeam, 0, sizeof(s_bhSeam)); memset(s_bhSeamTiny, 0, sizeof(s_bhSeamTiny));
+		s_bhMaxVerts = s_bhMaxDraws = s_bhSumVerts = s_bhSumDraws = s_bhDrawFrames = 0;
+	}
 	if (getenv("BEHOST_RACELOG") && sdata && sdata->gGT && sdata->gGT->level1)
 	{
 		struct GameTracker *g = sdata->gGT;
@@ -424,13 +442,43 @@ void NativeRenderer_SetupClipMode(const RECT16 *c, const DISPENV *e, int enable)
 static int s_bhTexFormat;
 void NativeRenderer_SetTexture(TextureID t, TexFormat f) { BH_CALL("texture", (int)t, (int)f); s_bhTexFormat = (int)f; }
 void NativeRenderer_SetOverrideTextureSize(int w, int h) { BH_CALL("texsize", w, h); }
-void NativeRenderer_SetPSXTextureSemiTransPass(int pass) { BH_CALL("stpass", pass); }
+void NativeRenderer_SetPSXTextureSemiTransPass(int pass) { BH_CALL("stpass", pass); s_bhSeamPass = pass; }
+#include "platform/native_texel_kind.h"
+/* As the console renderer, without its cache or GPU-written checks (nothing here
+ * draws into VRAM). */
+int NativeRenderer_PSXTexelKind(const GrVertex *vertices, int count, TexFormat texFormat)
+{
+	unsigned page, clut, rect[4], kind;
+	if (texFormat > TF_8_BIT || count <= 0) return 0;
+	if (!NativeTexel_PrimitiveRect(vertices, count, &page, &clut, rect)) return 0;
+	if ((rect[2] - rect[0] + 1) * (rect[3] - rect[1] + 1) > NATIVE_TEXEL_RECT_MAX)
+		kind = NativeTexel_PaletteKind(s_bhVram, clut, texFormat);
+	else
+		kind = NativeTexel_RectKind(s_bhVram, page, clut, texFormat, rect[0], rect[1], rect[2], rect[3]);
+	s_bhKindCount[kind]++; s_bhKindVerts[kind] += (unsigned)count;
+	return NativeTexel_Classify(kind);
+}
 void NativeRenderer_SetPSXTextureOutputSTP(int enabled) { BH_CALL("stpout", enabled); }
 void NativeRenderer_SetPSXDrawMaskSet(int maskSet) { BH_CALL("mask", maskSet); }
-void NativeRenderer_UpdateVertexBuffer(const GrVertex *v, int count) { s_bhVertices = v; s_bhVertexCount = count; }
+/* BEHOST_DRAWLOG: vertices uploaded and draws per frame (the console renderer's per-frame rings). */
+void NativeRenderer_UpdateVertexBuffer(const GrVertex *v, int count) { s_bhVertices = v; s_bhVertexCount = count; s_bhFrameVerts += (unsigned)count; }
 void NativeRenderer_DrawTriangles(int first, int triangles)
 {
 	int i, end = first + triangles * 3;
+	s_bhFrameDraws++;
+	if (getenv("BEHOST_SEAMCENSUS") && s_bhVertices && first >= 0 && first + triangles * 3 <= s_bhVertexCount && s_bhSeamPass != 2)
+	{
+		int t;
+		for (t = 0; t < triangles; t++)
+		{
+			const GrVertex *a = &s_bhVertices[first + t * 3];
+			int area2 = (a[1].x - a[0].x) * (a[2].y - a[0].y) - (a[2].x - a[0].x) * (a[1].y - a[0].y);
+			int grown = a[0]._p0 | a[0]._p1 | a[1]._p0 | a[1]._p1 | a[2]._p0 | a[2]._p1;
+			if (area2 < 0) area2 = -area2;
+			s_bhSeam[grown ? 0 : area2 < 64 ? 1 : area2 < 256 ? 2 : 3]++;
+			if (!grown) s_bhSeamTiny[area2 == 0 ? 0 : area2 < 8 ? 1 : area2 < 16 ? 2 : area2 < 32 ? 3 : area2 < 64 ? 4 : 5]++;
+		}
+	}
 	BH_CALL("draw", first, triangles);
 	if (s_bhVertices == NULL || first < 0 || end > s_bhVertexCount)
 	{
@@ -653,6 +701,10 @@ static void Bh_EndFrame(void)
 	if (Bh_Dumping())
 		fprintf(s_bhDump, "=== end of frame %d\n", s_bhFrame);
 	s_bhFrame++;
+	if (s_bhFrameVerts > s_bhMaxVerts) s_bhMaxVerts = s_bhFrameVerts;
+	if (s_bhFrameDraws > s_bhMaxDraws) s_bhMaxDraws = s_bhFrameDraws;
+	s_bhSumVerts += s_bhFrameVerts; s_bhSumDraws += s_bhFrameDraws; s_bhDrawFrames++;
+	s_bhFrameVerts = s_bhFrameDraws = 0;
 	Bh_Init(&s_bhCmd);
 	s_bhCalls = 0;
 	if (s_bhFrameLimit > 0 && s_bhFrame >= s_bhFrameLimit)

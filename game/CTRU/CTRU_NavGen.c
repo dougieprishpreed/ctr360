@@ -18,6 +18,19 @@ enum
 	CTRU_NAV_SIDE = 350,       /* retail side paths, median 300-450 off */
 	CTRU_NAV_LEAD = 1200,      /* frame 0 this far past the pole */
 	CTRU_NAV_MAGIC = -0x1303,
+	/* Drift corners, measured on retail's 54 paths: a frame turning between
+	 * 0.15 and 0.6 radians per 1000 units (over 3 frames each way) is a drift
+	 * frame 45% of the time, under 0.1 7%, sharper 13%; drift runs a median 7
+	 * frames; 92% of drift frames carry both skid bits; right drifts turn the
+	 * way ratan2(dx, dz) grows (98%). BOTS charges and fires its turbo only
+	 * on frames with a drift and the front skid bit. */
+	CTRU_NAV_DRIFT_SPAN = 3,
+	CTRU_NAV_DRIFT_MIN = 150,  /* milliradians per 1000 units */
+	CTRU_NAV_DRIFT_MAX = 600,
+	CTRU_NAV_DRIFT_RUN = 3,    /* shorter runs are left out */
+	CTRU_NAV_FLAG_SKIDS = 0x6,
+	CTRU_NAV_FLAG_DRIFT_LEFT = 0x800,
+	CTRU_NAV_FLAG_DRIFT_RIGHT = 0x1000,
 };
 
 struct CtruNavPath
@@ -137,6 +150,38 @@ static void CtruNav_Tilt(struct NavFrame *f, const SVec3 *normal)
 	f->rot[2] = (u8)bestRoll;
 }
 
+/* Marks a path's drift corners (see CTRU_NAV_DRIFT_*). */
+static void CtruNav_Drifts(struct NavFrame *frame, int samples)
+{
+	static u16 s_turn[CTRU_NAV_MAX];
+	int run = 0;
+	if (samples <= 2 * CTRU_NAV_DRIFT_SPAN)
+		return;
+	for (int n = 0; n < samples; n++)
+	{
+		const struct NavFrame *a = &frame[(n + samples - CTRU_NAV_DRIFT_SPAN) % samples], *b = &frame[n];
+		const struct NavFrame *c = &frame[(n + CTRU_NAV_DRIFT_SPAN) % samples];
+		s32 h1 = ratan2(b->pos.x - a->pos.x, b->pos.z - a->pos.z), h2 = ratan2(c->pos.x - b->pos.x, c->pos.z - b->pos.z);
+		s32 d = ((h2 - h1 + 0x800) & 0xfff) - 0x800, ad = d < 0 ? -d : d;
+		s32 span = CtruNav_Length(c->pos.x - a->pos.x, 0, c->pos.z - a->pos.z);
+		/* 1/4096 of a turn is 1.534 milliradians. */
+		s32 milli = span > 0 ? (s32)((s64)ad * 1534 / span) : 0;
+		s_turn[n] = (u16)((milli >= CTRU_NAV_DRIFT_MIN && milli <= CTRU_NAV_DRIFT_MAX) ? (d > 0 ? CTRU_NAV_FLAG_DRIFT_RIGHT : CTRU_NAV_FLAG_DRIFT_LEFT) : 0);
+	}
+	for (int n = 0; n <= samples; n++)
+	{
+		if (n < samples && s_turn[n] != 0 && (run == 0 || s_turn[n] == s_turn[n - 1]))
+		{
+			run++;
+			continue;
+		}
+		if (run >= CTRU_NAV_DRIFT_RUN)
+			for (int k = n - run; k < n; k++)
+				frame[k].flags = (s16)(frame[k].flags | s_turn[k] | CTRU_NAV_FLAG_SKIDS);
+		run = (n < samples && s_turn[n] != 0) ? 1 : 0;
+	}
+}
+
 static int CtruNav_Build(const struct Level *lev)
 {
 	const struct CheckpointNode *cp = lev->ptr_restart_points;
@@ -244,6 +289,7 @@ static int CtruNav_Build(const struct Level *lev)
 			cur->rot[3] = (u8)(ratan2(dy << 12, cur->distToNextNavXZ << 12) >> 4);
 			CtruNav_Tilt(cur, &s_ctruNavNormal[n]);
 		}
+		CtruNav_Drifts(nav->frame, samples);
 		memset(&nav->frame[CTRU_NAV_MAX], 0, sizeof(nav->frame[CTRU_NAV_MAX]));
 		nav->header.magicNumber = CTRU_NAV_MAGIC;
 		nav->header.numPoints = (s16)samples;

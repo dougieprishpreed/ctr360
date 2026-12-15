@@ -52,9 +52,19 @@ void CTRU_OnLevelLoaded(struct Level *level)
 	{
 		return;
 	}
+#if defined(_XBOX)
+	{
+		extern int g_nativeCloseSeamsMinArea2;
+		g_nativeCloseSeamsMinArea2 = 16; /* NATIVE_GPU_SEAM_MIN_AREA2_CTRU: see native_gpu.c */
+	}
+#endif
 
-	if ((gGT->numPlyrCurrGame >= 2) && ((u32)(gGT->levelID - NITRO_COURT) < 7) &&
-	    ((gGT->gameMode1 & (ADVENTURE_MODE | BATTLE_MODE)) == 0))
+	/* The mod spreads the grid when two or more players race: its custom tracks
+	 * carry no AI paths, so nothing else shares the start. The port generates
+	 * paths (CTRU_NavGen.c), so arcade races start eight karts there: they take
+	 * the mod's grid too (every spawn point is the same, at the origin). */
+	if (((gGT->numPlyrCurrGame >= 2) || ((gGT->gameMode1 & (RELIC_RACE | TIME_TRIAL)) == 0)) &&
+	    ((u32)(gGT->levelID - NITRO_COURT) < 7) && ((gGT->gameMode1 & (ADVENTURE_MODE | BATTLE_MODE)) == 0))
 	{
 		CTRU_SpreadStartGrid(level);
 	}

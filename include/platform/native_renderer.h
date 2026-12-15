@@ -42,6 +42,11 @@ void NativeRenderer_SetupClipMode(const RECT16 *clipRect, const DISPENV *display
 void NativeRenderer_SetTexture(TextureID texture, TexFormat texFormat);
 void NativeRenderer_SetOverrideTextureSize(int width, int height);
 void NativeRenderer_SetPSXTextureSemiTransPass(int pass);
+/* What the palettes of these vertices' texture hold: 1 only opaque texels (no STP
+ * bit), 2 only STP texels, 0 both, unknown, or not a palette format. Lets runs of
+ * textured semi-transparent polygons draw as one batch when one STP pass would
+ * draw nothing. */
+int NativeRenderer_PSXTexelKind(const GrVertex *vertices, int count, TexFormat texFormat);
 void NativeRenderer_SetPSXTextureOutputSTP(int enabled);
 void NativeRenderer_SetPSXDrawMaskSet(int maskSet);
 void NativeRenderer_UpdateVertexBuffer(const GrVertex *vertices, int count);

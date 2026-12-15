@@ -8,6 +8,7 @@
 #include <xsdk/gpu.h>
 #include <xsdk/present.h>
 #include <platform/native_renderer.h>
+#include <platform/native_texel_kind.h>
 #include <platform/native_log.h>
 #include <platform/native_config.h>
 #include <stdlib.h>
@@ -16,7 +17,7 @@
 #include <stddef.h>
 #include "ctr_shaders.h"
 
-enum { XV_WIDTH=1280,XV_HEIGHT=720,XV_VERTEX_BYTES=16*1024*1024,XV_UNIFORM_BYTES=2*1024*1024,
+enum { XV_WIDTH=1280,XV_HEIGHT=720,XV_VERTEX_BYTES=16*1024*1024,XV_UNIFORM_BYTES=4*1024*1024,
        XV_VERTEX_SLOT_BYTES=XV_VERTEX_BYTES/2,XV_UNIFORM_SLOT_BYTES=XV_UNIFORM_BYTES/2 };
 typedef struct { VkBuffer buffer;VkDeviceMemory memory;unsigned char *map;size_t size; } XvBuffer;
 typedef struct {
@@ -66,6 +67,7 @@ static int xvSelfTest;
  * middle 960 pixels (xvPicture) with black bars. A 4:3 output keeps the full
  * 720p image: the console's scaler narrows it to 4:3 itself. */
 static float xvSqueeze=1;
+static unsigned xvUniformEpoch=1; /* bumped whenever the uniform cursor rewinds */
 static VkRect2D xvPicture={{0,0},{XV_WIDTH,XV_HEIGHT}};
 /* Test builds only (build.sh with SCREENSHOTS=1): Back + LB + RB writes the next
  * finished frame's 720p picture (before edge AA) to game:/screenshot_NNN.bmp,
@@ -125,8 +127,10 @@ static void XvPaletteReset(void)
     memset(xvPalette.gpuWritten,0,sizeof(xvPalette.gpuWritten));
     if(++xvPalette.generation==0){memset(xvPalette.cache,0,sizeof(xvPalette.cache));xvPalette.generation=1;}
 }
+static unsigned xvGpuWriteEpoch=1; /* bumped by each GPU write into VRAM */
 static void XvPaletteWritten(int x,int y,int w,int h)
 {
+    xvGpuWriteEpoch++;
     unsigned left=(unsigned)x/16,right=((unsigned)x+w+15)/16;
     for(int row=y;row<y+h;row++)memset(xvPalette.gpuWritten+row*64+left,1,right-left);
 }
@@ -260,7 +264,7 @@ static void XvSubmit(void)
     if(xv.recording)XvQueue(xv.fence);
     XvWait(xv.slot);
     xv.command=xv.commands[xv.slot];xv.sceneQueued=0;
-    xv.uniformCursor=xv.slot*XV_UNIFORM_SLOT_BYTES;
+    xv.uniformCursor=xv.slot*XV_UNIFORM_SLOT_BYTES;xvUniformEpoch++;
 }
 /* Queue the presented frame without waiting. Record the next one into the
  * other slot once the previously presented frame, its last user, is done. */
@@ -270,7 +274,7 @@ static void XvSubmitFrame(void)
     XvQueue(xv.fence);
     xv.slot^=1;xv.command=xv.commands[xv.slot];xv.fence=xv.fences[xv.slot];xv.sceneQueued=0;
     xvCost.frameWaitMS+=XvWait(xv.slot);
-    xv.uniformCursor=xv.slot*XV_UNIFORM_SLOT_BYTES;
+    xv.uniformCursor=xv.slot*XV_UNIFORM_SLOT_BYTES;xvUniformEpoch++;
 }
 /* The frame's scene, queued before the game waits for its VBlank: the GPU
  * draws it while the CPU waits, then the present adds only the copy to the
@@ -401,10 +405,22 @@ static void XvReserveUniform(void)
     unsigned stride=(sizeof(XvUniform)+xv.uniformAlignment-1)&~(xv.uniformAlignment-1);
     if(xv.uniformCursor+stride>(xv.slot+1)*XV_UNIFORM_SLOT_BYTES){XvTarget *target=xv.target;XvSubmit();XvPass(target);}
 }
+/* Draws reuse a recent identical block: the driver aligns each to 256 bytes, so
+ * a 2 MB slot holds 8,192, and a slot running out drains the GPU mid-frame
+ * (CTR Unlimited's custom tracks drew ~4,100 a frame into a 1 MB slot, 0.7
+ * drains a frame). Valid until the cursor rewinds (the epoch). */
 static void XvBindUniform(const XvUniform *state,unsigned texture)
 {
-    unsigned stride=(sizeof(*state)+xv.uniformAlignment-1)&~(xv.uniformAlignment-1);
-    uint32_t offset=xv.uniformCursor;memcpy(xv.uniforms.map+offset,state,sizeof(*state));xv.uniformCursor+=stride;
+    enum { RECENT=4 };
+    static struct { XvUniform state;uint32_t offset;unsigned epoch; } recent[RECENT];
+    static unsigned next;
+    uint32_t offset=0;int found=0;
+    for(unsigned i=0;i<RECENT;i++)if(recent[i].epoch==xvUniformEpoch && !memcmp(&recent[i].state,state,sizeof(*state))){offset=recent[i].offset;found=1;break;}
+    if(!found){
+        unsigned stride=(sizeof(*state)+xv.uniformAlignment-1)&~(xv.uniformAlignment-1);
+        offset=xv.uniformCursor;memcpy(xv.uniforms.map+offset,state,sizeof(*state));xv.uniformCursor+=stride;
+        recent[next].state=*state;recent[next].offset=offset;recent[next].epoch=xvUniformEpoch;next=(next+1)%RECENT;
+    }
     vkCmdBindDescriptorSets(xv.command,VK_PIPELINE_BIND_POINT_GRAPHICS,xv.pipelineLayout,0,1,&xv.sets[texture],1,&offset);
 }
 /* Before the VRAM image is read: a copy from it or a readback. */
@@ -781,6 +797,39 @@ void NativeRenderer_DrawTriangles(int first,int triangles)
 }
 
 static int XvValidRect(int x,int y,int w,int h) { return x>=0 && y>=0 && w>0 && h>0 && x<=1024-w && y<=512-h; }
+/* Texels a primitive samples (native_texel_kind.h), cached per page, palette and
+ * rectangle until the CPU next writes VRAM. Unknown where the GPU wrote the
+ * palette or the texels. */
+static struct { unsigned generation,writes,key[2];unsigned char kind; } xvTexelCache[2048];
+static int XvGpuWrote(unsigned x0,unsigned x1,unsigned y0,unsigned y1)
+{
+    for(unsigned y=y0;y<=y1;y++)for(unsigned b=x0/16;b<=x1/16;b++)if(xvPalette.gpuWritten[(y&511)*64+(b&63)])return 1;
+    return 0;
+}
+int NativeRenderer_PSXTexelKind(const GrVertex *vertices,int count,TexFormat texFormat)
+{
+    unsigned page,clut,rect[4];
+    if(texFormat>TF_8_BIT || count<=0 || g_dbg_texturelessMode)return 0;
+    if(!NativeTexel_PrimitiveRect(vertices,count,&page,&clut,rect))return 0;
+    NativeRenderer_UpdateVRAM();
+    unsigned key0=page|clut<<8|(unsigned)texFormat<<24,key1=rect[0]|rect[1]<<8|rect[2]<<16|rect[3]<<24;
+    unsigned slot=((key0*2654435761u)^(key1*2246822519u))>>21;
+    int whole=(rect[2]-rect[0]+1)*(rect[3]-rect[1]+1)>NATIVE_TEXEL_RECT_MAX;
+    unsigned cx=(clut&63)*16,cy=(clut>>6)&511,entries=texFormat==TF_4_BIT?16:256;
+    unsigned px=(page&15)*64,py=((page>>4)&1)*256,shift=texFormat==TF_4_BIT?2:1;
+    int hit=xvTexelCache[slot].generation==xvPalette.generation && xvTexelCache[slot].key[0]==key0 && xvTexelCache[slot].key[1]==key1;
+    if(hit && xvTexelCache[slot].writes==xvGpuWriteEpoch)return xvTexelCache[slot].kind;
+    /* A GPU write since: still valid unless it touched the palette or texels. */
+    if(XvGpuWrote(cx,cx+entries-1,cy,cy) || (!whole && XvGpuWrote(px+(rect[0]>>shift),px+(rect[2]>>shift),py+rect[1],py+rect[3])))return 0;
+    if(!hit){
+        unsigned kind=whole?NativeTexel_PaletteKind(xv.pixels,clut,texFormat):
+            NativeTexel_RectKind(xv.pixels,page,clut,texFormat,rect[0],rect[1],rect[2],rect[3]);
+        xvTexelCache[slot].generation=xvPalette.generation;xvTexelCache[slot].key[0]=key0;xvTexelCache[slot].key[1]=key1;
+        xvTexelCache[slot].kind=(unsigned char)NativeTexel_Classify(kind);
+    }
+    xvTexelCache[slot].writes=xvGpuWriteEpoch;
+    return xvTexelCache[slot].kind;
+}
 void NativeRenderer_CopyVRAM(u16 *src, int x, int y, int w, int h, int dst_x, int dst_y)
 {
  s64 sx=x, sy=y, dx=dst_x, dy=dst_y, width=w, height=h;

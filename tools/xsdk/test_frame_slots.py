@@ -48,6 +48,7 @@ static struct {
  VkDescriptorSet sets[4];VkPipelineLayout pipelineLayout;
 } xv;
 static struct {unsigned submits,submitMS,waitMS,frameWaitMS,earlyScenes;} xvCost;
+static unsigned xvUniformEpoch=1;
 static unsigned GetTickCount(void){return 0;}
 #define XV_CALL(x) do{if((x)!=VK_SUCCESS)abort();}while(0)
 /* Fake GPU: per-slot writes since the slot's last submission travel with it. */

@@ -422,6 +422,13 @@ static bool s_gpuPolyBlendsWhole;
 // Twice the area, in square PlayStation pixels, below which a polygon keeps
 // its corners: smaller than 8 by 8, a third of a race's track polygons.
 #define NATIVE_GPU_SEAM_MIN_AREA2 128
+// That floor; CTR Unlimited lowers it to NATIVE_GPU_SEAM_MIN_AREA2_CTRU
+// (CTRU_OnLevelLoaded). Its render loop draws every leaf at full detail, so
+// distant track is ~3x as many polygons under 8 by 8 (slot 24: ~1,250 triangles
+// a frame, retail tracks 320-440), and their cracks show at 720p, where a
+// PlayStation pixel is 2.5 to 3.3 wide.
+#define NATIVE_GPU_SEAM_MIN_AREA2_CTRU 16
+int g_nativeCloseSeamsMinArea2 = NATIVE_GPU_SEAM_MIN_AREA2;
 // Corners further out than this (well off screen) keep the area in range.
 #define NATIVE_GPU_SEAM_COORD_LIMIT 4096
 
@@ -454,7 +461,7 @@ static void NativeGpu_CloseSeams(GrVertex *vertex, int count, const VERTTYPE *pr
 	}
 	// Null polygons (the texture-page hack), slivers and distant ones keep
 	// their corners.
-	if ((area2 > -NATIVE_GPU_SEAM_MIN_AREA2) && (area2 < NATIVE_GPU_SEAM_MIN_AREA2))
+	if ((area2 > -g_nativeCloseSeamsMinArea2) && (area2 < g_nativeCloseSeamsMinArea2))
 	{
 		return;
 	}
@@ -1090,7 +1097,36 @@ internal void AddSplit(bool semiTrans, bool textured, bool framebufferFeedback)
 	split->numVerts = 0;
 }
 
+/* stpPasses for textured semi-transparent splits: 1 the opaque texels, 2 the STP
+ * texels blended, 3 both in that order. numVerts may cover a run of splits. */
+static void DrawSplitRange(const GPUDrawSplit *split, int numVerts, int stpPasses);
 void DrawSplit(const GPUDrawSplit *split)
+{
+	DrawSplitRange(split, split->numVerts, split->psxTexturedSemiTrans ? 3 : 0);
+}
+
+/* Textured semi-transparent polygons draw one primitive per split, twice, because
+ * PS1 blends only their STP texels. Where every palette in a run of such splits
+ * holds only opaque texels (or only STP ones) one of the two passes draws nothing,
+ * so the run draws as one batch of the other pass, in the same order. CTR
+ * Unlimited's custom tracks mark nearly every face semi-transparent: ~1,500 splits
+ * a frame on its slot 24. */
+static int NativeGpu_SameSplitState(const GPUDrawSplit *a, const GPUDrawSplit *b)
+{
+	return a->blendMode == b->blendMode && a->texFormat == b->texFormat && a->textureId == b->textureId &&
+	       a->drawPrimMode == b->drawPrimMode && a->psxTexturedSemiTrans == b->psxTexturedSemiTrans &&
+	       a->psxTextureOutputSTP == b->psxTextureOutputSTP && a->psxDrawMaskSet == b->psxDrawMaskSet &&
+	       a->drawenv.clip.x == b->drawenv.clip.x && a->drawenv.clip.y == b->drawenv.clip.y &&
+	       a->drawenv.clip.w == b->drawenv.clip.w && a->drawenv.clip.h == b->drawenv.clip.h &&
+	       a->drawenv.dfe == b->drawenv.dfe && a->drawenv.tw.w == b->drawenv.tw.w && a->drawenv.tw.h == b->drawenv.tw.h &&
+	       memcmp(&a->dispenv, &b->dispenv, sizeof(a->dispenv)) == 0 && a->debugText == b->debugText
+#ifdef _XBOX
+	       && a->uiPass == b->uiPass
+#endif
+	    ;
+}
+
+static void DrawSplitRange(const GPUDrawSplit *split, int numVerts, int stpPasses)
 {
 	if ((int)sdata->frameCounter == 60)
 	{
@@ -1147,13 +1183,18 @@ void DrawSplit(const GPUDrawSplit *split)
 		// PS1 textured ABE only blends texels whose sampled 16-bit color has STP
 		// set; non-STP texels remain opaque. Native split state is per draw,
 		// so draw this primitive-sized split twice with shader-side STP masks.
-		NativeRenderer_SetBlendMode(BM_NONE);
-		NativeRenderer_SetPSXTextureSemiTransPass(1);
-		NativeRenderer_DrawTriangles(split->startVertex, split->numVerts / 3);
-
-		NativeRenderer_SetBlendMode(split->blendMode);
-		NativeRenderer_SetPSXTextureSemiTransPass(2);
-		NativeRenderer_DrawTriangles(split->startVertex, split->numVerts / 3);
+		if (stpPasses & 1)
+		{
+			NativeRenderer_SetBlendMode(BM_NONE);
+			NativeRenderer_SetPSXTextureSemiTransPass(1);
+			NativeRenderer_DrawTriangles(split->startVertex, numVerts / 3);
+		}
+		if (stpPasses & 2)
+		{
+			NativeRenderer_SetBlendMode(split->blendMode);
+			NativeRenderer_SetPSXTextureSemiTransPass(2);
+			NativeRenderer_DrawTriangles(split->startVertex, numVerts / 3);
+		}
 
 		NativeRenderer_SetPSXTextureSemiTransPass(0);
 	}
@@ -1161,7 +1202,7 @@ void DrawSplit(const GPUDrawSplit *split)
 	{
 		NativeRenderer_SetBlendMode(split->blendMode);
 		NativeRenderer_SetPSXTextureSemiTransPass(0);
-		NativeRenderer_DrawTriangles(split->startVertex, split->numVerts / 3);
+		NativeRenderer_DrawTriangles(split->startVertex, numVerts / 3);
 	}
 
 	if (split->debugText)
@@ -1235,10 +1276,33 @@ void DrawAllSplits()
 
 	for (int i = 1; i <= s_gpu.splitIndex; i++)
 	{
+		const GPUDrawSplit *split = &s_gpu.splits[i];
 #ifdef _XBOX
-        NativeGpu_CaptureHUD(&s_gpu.splits[i], s_gpu.vertexBuffer);
+        NativeGpu_CaptureHUD(split, s_gpu.vertexBuffer);
 #endif
-		DrawSplit(&s_gpu.splits[i]);
+		int kind = split->psxTexturedSemiTrans && split->numVerts > 0 ?
+		           NativeRenderer_PSXTexelKind(s_gpu.vertexBuffer + split->startVertex, split->numVerts, split->texFormat) : 0;
+		if (kind == 0)
+		{
+			DrawSplit(split);
+			continue;
+		}
+		int numVerts = split->numVerts;
+		while (i < s_gpu.splitIndex)
+		{
+			const GPUDrawSplit *next = &s_gpu.splits[i + 1];
+			if (next->startVertex != split->startVertex + numVerts || next->numVerts <= 0 || !NativeGpu_SameSplitState(split, next) ||
+			    NativeRenderer_PSXTexelKind(s_gpu.vertexBuffer + next->startVertex, next->numVerts, next->texFormat) != kind)
+			{
+				break;
+			}
+			i++;
+#ifdef _XBOX
+			NativeGpu_CaptureHUD(next, s_gpu.vertexBuffer);
+#endif
+			numVerts += next->numVerts;
+		}
+		DrawSplitRange(split, numVerts, kind);
 	}
 	Platform_Log("[trace] DrawAllSplits: splits drawn\n");
 

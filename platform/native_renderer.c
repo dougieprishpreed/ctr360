@@ -1440,6 +1440,12 @@ void NativeRenderer_SetOverrideTextureSize(int width, int height)
 	glUniform2fv(u_texelSizeLoc, 1, vec);
 }
 
+int NativeRenderer_PSXTexelKind(const GrVertex *vertices, int count, TexFormat texFormat)
+{
+	(void)vertices; (void)count; (void)texFormat;
+	return 0;
+}
+
 void NativeRenderer_SetPSXTextureSemiTransPass(int pass)
 {
 	if (u_psxSemiTransPassLoc >= 0)

@@ -142,6 +142,9 @@ void BOTS_InitNavPath(struct GameTracker *gGT, s16 index)
 			Platform_Log("[navdump] f %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", f, nf->pos.x, nf->pos.y, nf->pos.z, nf->rot[0], nf->rot[1], nf->rot[2], nf->rot[3],
 			             nf->distToNextNavXYZ, nf->distToNextNavXZ, (u16)nf->flags, nf->pathChangeOpcode, nf->goBackCount, nf->specialBits);
 		}
+		for (int s = 0; index == 0 && s < 8; s++)
+			Platform_Log("[navdump] spawn %d %d %d %d rot %d %d %d\n", s, lev->DriverSpawn[s].pos.x, lev->DriverSpawn[s].pos.y, lev->DriverSpawn[s].pos.z,
+			             lev->DriverSpawn[s].rot.x, lev->DriverSpawn[s].rot.y, lev->DriverSpawn[s].rot.z);
 		for (int r = 0; index == 0 && r < lev->cnt_restart_points; r++)
 		{
 			struct CheckpointNode *cn = &lev->ptr_restart_points[r];
@@ -236,6 +239,39 @@ internal s32 BOTS_GetTrackDistanceToFinish(struct GameTracker *gGT)
 	return CTR_MipsSll(gGT->level1->ptr_restart_points->distToFinish, 3);
 }
 
+#ifdef CTR_NATIVE
+/* CTR Unlimited's custom tracks race in the battle arena slots (18-24), past the
+ * end of ArcadeDifficulty[18]: retail reads on into BossDifficulty (every rank
+ * 1536 slower) and, for slot 24, advDifficulty and the spawn orders (speeds near
+ * zero). The mod gave those tracks no bots, so nothing raced on that tuning;
+ * with generated paths they take the arcade tuning the retail tracks share
+ * (each value the median of the 18). */
+static struct Difficulty *BOTS_CtruCustomDifficulty(void)
+{
+	static struct Difficulty s_tuning;
+	static int s_ready;
+	if (!s_ready)
+	{
+		s16 *out = &s_tuning.params1[0];
+		for (int k = 0; k < 28; k++)
+		{
+			s16 v[18];
+			for (int t = 0; t < 18; t++)
+			{
+				s16 x = (&data.ArcadeDifficulty[t].params1[0])[k];
+				int j = t;
+				for (; j > 0 && v[j - 1] > x; j--)
+					v[j] = v[j - 1];
+				v[j] = x;
+			}
+			out[k] = (s16)((v[8] + v[9]) / 2);
+		}
+		s_ready = 1;
+	}
+	return &s_tuning;
+}
+#endif
+
 void BOTS_Adv_AdjustDifficulty(void)
 {
 	struct GameTracker *gGT = sdata->gGT;
@@ -254,6 +290,13 @@ void BOTS_Adv_AdjustDifficulty(void)
 	{
 		sdata->difficultyParams[1] = data.ArcadeDifficulty[gGT->levelID].params1;
 		sdata->difficultyParams[0] = data.ArcadeDifficulty[gGT->levelID].params2;
+#ifdef CTR_NATIVE
+		if (g_ctrUnlimited && ((u32)(gGT->levelID - NITRO_COURT) < 7) && ((gameMode1 & BATTLE_MODE) == 0))
+		{
+			sdata->difficultyParams[1] = BOTS_CtruCustomDifficulty()->params1;
+			sdata->difficultyParams[0] = BOTS_CtruCustomDifficulty()->params2;
+		}
+#endif
 	}
 
 	if ((gameMode1 & ARCADE_MODE) != 0)

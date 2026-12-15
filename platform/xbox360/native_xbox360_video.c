@@ -2515,6 +2515,12 @@ void NativeRenderer_SetOverrideTextureSize(int width, int height)
 	Ctr360_SetPixelShaderConstantF(s_device, X360_PSX_PS_TEXELSIZE_C16, vec, 1);
 }
 
+int NativeRenderer_PSXTexelKind(const GrVertex *vertices, int count, TexFormat texFormat)
+{
+	(void)vertices; (void)count; (void)texFormat;
+	return 0;
+}
+
 void NativeRenderer_SetPSXTextureSemiTransPass(int pass)
 {
 	if (s_device != NULL)

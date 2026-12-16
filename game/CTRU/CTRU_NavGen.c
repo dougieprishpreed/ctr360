@@ -31,6 +31,30 @@ enum
 	 * 19-46% of their frames (retail Crash Cove 11-17%, Tiger Temple 25-28%),
 	 * and every drift frame is a turbo: bots ran ahead of retail's pace. */
 	CTRU_NAV_DRIFT_RUN = 5,
+	/* Road width: from each spline point the ground is probed sideways in
+	 * CTRU_NAV_SCAN_STEP steps, up to CTRU_NAV_SCAN_MAX, while it stays near the
+	 * last probe's height and off the slowing terrains the point itself is not
+	 * on. The spline follows the checkpoints, which sit off the middle through
+	 * corners (bots cut over the grass); its points move to the middle of what
+	 * the probes find, at most CTRU_NAV_RECENTRE, and the side paths keep
+	 * within the road (60% of its half-width, at most CTRU_NAV_SIDE). */
+	CTRU_NAV_SCAN_STEP = 128,
+	CTRU_NAV_SCAN_MAX = 1536,
+	CTRU_NAV_SCAN_RISE = 96,
+	CTRU_NAV_RECENTRE = 500,
+	/* Gaps: a run of up to CTRU_NAV_GAP_MAX frames with no ground near the path
+	 * between grounded frames is a jump when one of them has no ground at all,
+	 * or ground CTRU_NAV_GAP_DROP below the line between those (a pit; a road
+	 * dipping less, or rising, is driven). Its frames follow an arc from take-off to landing, a
+	 * CTRU_NAV_GAP_ARC-th of its length high (CTRU_NAV_GAP_MIN..TOP), and the
+	 * take-off frame carries the jump flag: BOTS hops karts there (speedY +
+	 * 0x1400), as on retail's jumps, whose frames hold a recorded arc. */
+	CTRU_NAV_GAP_MAX = 24,
+	CTRU_NAV_GAP_DROP = 400,
+	CTRU_NAV_GAP_ARC = 6,
+	CTRU_NAV_GAP_MIN = 96,
+	CTRU_NAV_GAP_TOP = 640,
+	CTRU_NAV_FLAG_JUMP = 0x400,
 	CTRU_NAV_FLAG_SKIDS = 0x6,
 	CTRU_NAV_FLAG_DRIFT_LEFT = 0x800,
 	CTRU_NAV_FLAG_DRIFT_RIGHT = 0x1000,
@@ -45,9 +69,14 @@ CTR_STATIC_ASSERT(offsetof(struct CtruNavPath, frame) == sizeof(struct NavHeader
 
 static struct CtruNavPath s_ctruNav[3];
 static int s_ctruNavReady;
+/* the level the paths were built for and their spline point count (CTRU_Crates.c) */
+static const struct Level *s_ctruNavLevel;
+static int s_ctruNavSamples;
 static SVec3 s_ctruNavCentre[CTRU_NAV_MAX];
 static u8 s_ctruNavSegment[CTRU_NAV_MAX];
 static SVec3 s_ctruNavNormal[CTRU_NAV_MAX];
+static s16 s_ctruNavShift[CTRU_NAV_MAX], s_ctruNavHalf[CTRU_NAV_MAX];
+static u8 s_ctruNavGrounded[CTRU_NAV_MAX], s_ctruNavFound[CTRU_NAV_MAX];
 
 static u32 CtruNav_Sqrt(u64 value)
 {
@@ -107,6 +136,35 @@ static int CtruNav_Ground(s16 x, s16 y, s16 z, s16 *groundY, SVec3 *normal, stru
 		}
 	}
 	return 0;
+}
+
+/* Terrains that slow a kart: off the road unless the road itself is one. */
+static int CtruNav_Slow(int terrain)
+{
+	return terrain == TERRAIN_GRASS || terrain == TERRAIN_MUD || terrain == TERRAIN_SLOWGRASS || terrain == TERRAIN_SLOWDIRT || terrain == TERRAIN_WATER;
+}
+
+/* Probes sideways from a spline point (CTRU_NAV_SCAN_*): how far the road
+ * reaches to one side (sign) along (ux, uz)/ul. */
+static s32 CtruNav_Extent(s16 x, s16 y, s16 z, s32 ux, s32 uz, s32 ul, int sign, int roadSlow)
+{
+	s16 lastY = y, gy;
+	SVec3 n;
+	struct QuadBlock *q;
+	s32 reach = 0;
+	for (s32 d = CTRU_NAV_SCAN_STEP; d <= CTRU_NAV_SCAN_MAX; d += CTRU_NAV_SCAN_STEP)
+	{
+		s16 px = (s16)(x + sign * (s32)((s64)d * ux / ul)), pz = (s16)(z + sign * (s32)((s64)d * uz / ul));
+		if (!CtruNav_Ground(px, lastY, pz, &gy, &n, &q, 0))
+			break;
+		if (gy - lastY > CTRU_NAV_SCAN_RISE || lastY - gy > CTRU_NAV_SCAN_RISE)
+			break;
+		if (CtruNav_Slow(q->terrain_type) && !roadSlow)
+			break;
+		lastY = gy;
+		reach = d;
+	}
+	return reach;
 }
 
 static s32 CtruNav_UpDot(s32 pitch, s32 yaw, s32 roll, const SVec3 *normal)
@@ -229,6 +287,62 @@ static int CtruNav_Build(const struct Level *lev)
 	if (samples < 3)
 		return 0;
 
+	/* The road's middle and width at each spline point (CTRU_NAV_SCAN_*). */
+	{
+		static s16 s_shift[CTRU_NAV_MAX];
+		static SVec3 s_moved[CTRU_NAV_MAX];
+		for (int i = 0; i < samples; i++)
+		{
+			const SVec3 *prev = &s_ctruNavCentre[(i + samples - 1) % samples], *next = &s_ctruNavCentre[(i + 1) % samples];
+			s32 tx = next->x - prev->x, tz = next->z - prev->z, tl = CtruNav_Length(tx, 0, tz);
+			s16 gy;
+			SVec3 n;
+			struct QuadBlock *q;
+			s_shift[i] = 0;
+			s_ctruNavHalf[i] = -1;
+			if (tl == 0 || !CtruNav_Ground(s_ctruNavCentre[i].x, s_ctruNavCentre[i].y, s_ctruNavCentre[i].z, &gy, &n, &q, 0))
+				continue;
+			{
+				int roadSlow = CtruNav_Slow(q->terrain_type);
+				/* (-tz, tx) points to path 2's side, the right as the track runs. */
+				s32 right = CtruNav_Extent(s_ctruNavCentre[i].x, gy, s_ctruNavCentre[i].z, -tz, tx, tl, 1, roadSlow);
+				s32 left = CtruNav_Extent(s_ctruNavCentre[i].x, gy, s_ctruNavCentre[i].z, -tz, tx, tl, -1, roadSlow);
+				s32 shift = (right - left) / 2;
+				s_shift[i] = (s16)(shift > CTRU_NAV_RECENTRE ? CTRU_NAV_RECENTRE : shift < -CTRU_NAV_RECENTRE ? -CTRU_NAV_RECENTRE : shift);
+				/* the edge lies between the last probe on the road and the next */
+				s_ctruNavHalf[i] = (s16)((right + left) / 2 + CTRU_NAV_SCAN_STEP / 2);
+			}
+		}
+		/* Each point moves by the mean of the five shifts around it (points
+		 * without road keep theirs); directions come from the unmoved spline. */
+		for (int i = 0; i < samples; i++)
+		{
+			const SVec3 *prev = &s_ctruNavCentre[(i + samples - 1) % samples], *next = &s_ctruNavCentre[(i + 1) % samples];
+			s32 tx = next->x - prev->x, tz = next->z - prev->z, tl = CtruNav_Length(tx, 0, tz), sum = 0, cnt = 0;
+			for (int k = -2; k <= 2; k++)
+			{
+				int j = (i + k + samples) % samples;
+				if (s_ctruNavHalf[j] >= 0)
+				{
+					sum += s_shift[j];
+					cnt++;
+				}
+			}
+			s_ctruNavShift[i] = (s16)((cnt != 0 && s_ctruNavHalf[i] >= 0) ? sum / cnt : 0);
+			s_moved[i] = s_ctruNavCentre[i];
+			if (tl != 0 && s_ctruNavShift[i] != 0)
+			{
+				s_moved[i].x = (s16)(s_ctruNavCentre[i].x - (s32)((s64)s_ctruNavShift[i] * tz / tl));
+				s_moved[i].z = (s16)(s_ctruNavCentre[i].z + (s32)((s64)s_ctruNavShift[i] * tx / tl));
+			}
+		}
+#ifdef CTR_BEHOST
+		if (getenv("BEHOST_NAVNOCENTRE"))
+			memcpy(s_moved, s_ctruNavCentre, sizeof(SVec3) * (size_t)samples);
+#endif
+		memcpy(s_ctruNavCentre, s_moved, sizeof(SVec3) * (size_t)samples);
+	}
+
 	/* Frame 0 a little past the pole position. */
 	best = 0x7fffffff;
 	for (int i = 0; i < samples; i++)
@@ -255,7 +369,7 @@ static int CtruNav_Build(const struct Level *lev)
 			s16 x = s_ctruNavCentre[i].x, y = s_ctruNavCentre[i].y, z = s_ctruNavCentre[i].z, groundY = y;
 			SVec3 normal = {.x = 0, .y = 0x1000, .z = 0};
 			struct QuadBlock *quad = NULL;
-			int found = 0;
+			int found = 0, reachIndexFound = -1;
 
 			memset(f, 0, sizeof(*f));
 			/* Side paths step aside on the track; half as far, then the middle, where the ground runs out.
@@ -266,7 +380,14 @@ static int CtruNav_Build(const struct Level *lev)
 			f->pos.z = z;
 			for (int reachIndex = 0; reachIndex < 2 && !found; reachIndex++)
 			{
-				for (s32 side = (path - 1) * CTRU_NAV_SIDE;; side /= 2)
+				s32 sideReach = CTRU_NAV_SIDE;
+				if (s_ctruNavHalf[i] >= 0 && s_ctruNavHalf[i] * 6 / 10 < sideReach)
+					sideReach = s_ctruNavHalf[i] * 6 / 10;
+#ifdef CTR_BEHOST
+				if (getenv("BEHOST_NAVNOCENTRE"))
+					sideReach = CTRU_NAV_SIDE;
+#endif
+				for (s32 side = (path - 1) * sideReach;; side /= 2)
 				{
 					s16 sx = x, sz = z;
 					if (tl != 0)
@@ -277,6 +398,7 @@ static int CtruNav_Build(const struct Level *lev)
 					found = CtruNav_Ground(sx, y, sz, &groundY, &normal, &quad, reachIndex);
 					if (found)
 					{
+						reachIndexFound = reachIndex;
 						f->pos.x = sx;
 						f->pos.z = sz;
 					}
@@ -285,6 +407,8 @@ static int CtruNav_Build(const struct Level *lev)
 				}
 			}
 			f->pos.y = found ? groundY : y;
+			s_ctruNavGrounded[n] = (u8)(found && reachIndexFound == 0);
+			s_ctruNavFound[n] = (u8)found;
 			/* Bots take their speed decay from the frame's terrain: ice keeps 1/8 of
 			 * asphalt's (TERRAIN_ICE botFrictionScale 0x20). Retail paths are ice on
 			 * about 7% of their frames (Blizzard Bluff runs on icy road, 0x80); on
@@ -301,31 +425,83 @@ static int CtruNav_Build(const struct Level *lev)
 			f->specialBits = 0;
 			s_ctruNavNormal[n] = normal;
 		}
-		/* A jump's gap: no ground near the path's height, and the far reach found the
-		 * floor below, so one to three frames dip into the pit and come back up (Dark
-		 * Ruins, 1,091 units down and 847 up). Those frames follow the line between
-		 * their neighbours instead, through the air as over retail's jumps. */
-		for (int n = 1; n + 1 < samples; n++)
+		/* Jumps' gaps (CTRU_NAV_GAP_*): no ground near the path's height, or the
+		 * far reach found the floor below (Dark Ruins: frames 1,091 units down and
+		 * 847 up). Earlier builds drew those frames straight between their
+		 * neighbours, so karts glided across (Dreamy Heights). */
+#ifdef CTR_BEHOST
+		if (!getenv("BEHOST_NAVNOARC"))
+#endif
+		for (int a = 1; a + 1 < samples; a++)
 		{
-			for (int k = 1; k <= 3 && n + k < samples; k++)
+			int b2, k, gap = 0;
+			if (s_ctruNavGrounded[a] || !s_ctruNavGrounded[a - 1])
+				continue;
+			for (b2 = a; b2 + 1 < samples && !s_ctruNavGrounded[b2] && b2 - a < CTRU_NAV_GAP_MAX; b2++)
+				;
+			if (!s_ctruNavGrounded[b2])
 			{
-				s32 y0 = nav->frame[n - 1].pos.y, y1 = nav->frame[n + k].pos.y, j, dips = 1;
-				if (y1 - y0 > 300 || y0 - y1 > 300)
-					continue;
-				for (j = 0; j < k && dips; j++)
+				a = b2;
+				continue;
+			}
+			/* frames a..b2-1 are off the ground; a-1 and b2 are on it */
+			{
+				s32 y0 = nav->frame[a - 1].pos.y, y1 = nav->frame[b2].pos.y, total = 0, top;
+				s32 dist[CTRU_NAV_GAP_MAX + 2];
+				for (k = a - 1; k < b2; k++)
 				{
-					s32 line = y0 + (y1 - y0) * (j + 1) / (k + 1), d = nav->frame[n + j].pos.y - line;
-					dips = d > 300 || d < -300;
+					total += CtruNav_Length(nav->frame[k + 1].pos.x - nav->frame[k].pos.x, 0, nav->frame[k + 1].pos.z - nav->frame[k].pos.z);
+					dist[k - (a - 1)] = total;
 				}
-				if (!dips)
-					continue;
-				for (j = 0; j < k; j++)
+				for (k = a; k < b2 && !gap; k++)
 				{
-					nav->frame[n + j].pos.y = (s16)(y0 + (y1 - y0) * (j + 1) / (k + 1));
-					s_ctruNavNormal[n + j] = (SVec3){.x = 0, .y = 0x1000, .z = 0};
+					/* y grows upward: d > 0 is below the line */
+					s32 line = total ? y0 + (s32)((s64)(y1 - y0) * dist[k - a] / total) : y0, d = line - nav->frame[k].pos.y;
+					gap = !s_ctruNavFound[k] || d > CTRU_NAV_GAP_DROP;
 				}
-				n += k - 1;
-				break;
+				if (gap && total > 0)
+				{
+					top = total / CTRU_NAV_GAP_ARC;
+					top = top < CTRU_NAV_GAP_MIN ? CTRU_NAV_GAP_MIN : top > CTRU_NAV_GAP_TOP ? CTRU_NAV_GAP_TOP : top;
+					for (k = a; k < b2; k++)
+					{
+						s32 t = (s32)(((s64)dist[k - a] << 12) / total);
+						s32 lift = (s32)(((s64)4 * top * t * (4096 - t)) >> 24);
+						/* y grows upward (BOTS: gravity lowers speedY) */
+						nav->frame[k].pos.y = (s16)(y0 + (s32)(((s64)(y1 - y0) * t) >> 12) + lift);
+						s_ctruNavNormal[k] = (SVec3){.x = 0, .y = 0x1000, .z = 0};
+					}
+					nav->frame[a - 1].flags = (s16)(nav->frame[a - 1].flags | CTRU_NAV_FLAG_JUMP);
+#ifdef CTR_BEHOST
+					Platform_Log("[navgen] path %d jump frames %d-%d length %d drop %d arc %d\n", path, a - 1, b2, (int)total, (int)(y1 - y0), (int)top);
+#endif
+				}
+			}
+			a = b2;
+		}
+		/* A gap shorter than the frame spacing lies between two grounded frames:
+		 * where most of the way between them has no ground near the line, the
+		 * first one gets the jump flag, so karts hop it. */
+		for (int n = 0; n < samples; n++)
+		{
+			const struct NavFrame *a = &nav->frame[n], *c = &nav->frame[(n + 1) % samples];
+			int missing = 0;
+			if (!s_ctruNavGrounded[n] || !s_ctruNavGrounded[(n + 1) % samples] || (a->flags & CTRU_NAV_FLAG_JUMP))
+				continue;
+			for (int q = 1; q <= 3; q++)
+			{
+				s16 gy;
+				SVec3 nn;
+				struct QuadBlock *qb;
+				missing += !CtruNav_Ground((s16)(a->pos.x + (c->pos.x - a->pos.x) * q / 4), (s16)(a->pos.y + (c->pos.y - a->pos.y) * q / 4),
+				                           (s16)(a->pos.z + (c->pos.z - a->pos.z) * q / 4), &gy, &nn, &qb, 0);
+			}
+			if (missing >= 2)
+			{
+				nav->frame[n].flags = (s16)(nav->frame[n].flags | CTRU_NAV_FLAG_JUMP);
+#ifdef CTR_BEHOST
+				Platform_Log("[navgen] path %d hop at frame %d\n", path, n);
+#endif
 			}
 		}
 		/* Distances, heading and slope to the next frame, then the tilt that heading needs. */
@@ -346,6 +522,37 @@ static int CtruNav_Build(const struct Level *lev)
 		nav->header.posY_firstNode = nav->frame[0].pos.y;
 	}
 	Platform_Log("[ctru] level %d: generated AI paths, %d frames from %d checkpoints\n", (int)sdata->gGT->levelID, (int)samples, (int)count);
+#ifdef CTR_BEHOST
+	if (getenv("BEHOST_NAVAUDIT"))
+	{
+		/* Each path between its frames, at quarters: on the road, on slowing
+		 * terrain, or over no ground near the path (jump arcs included). */
+		for (int path = 0; path < 3; path++)
+		{
+			const struct CtruNavPath *nav = &s_ctruNav[path];
+			int road = 0, slow = 0, none = 0, jumps = 0;
+			for (int n = 0; n < samples; n++)
+			{
+				const struct NavFrame *a = &nav->frame[n], *c = &nav->frame[(n + 1) % samples];
+				jumps += (a->flags & CTRU_NAV_FLAG_JUMP) != 0;
+				for (int q = 1; q <= 4; q++)
+				{
+					s16 x = (s16)(a->pos.x + (c->pos.x - a->pos.x) * q / 4), y = (s16)(a->pos.y + (c->pos.y - a->pos.y) * q / 4), z = (s16)(a->pos.z + (c->pos.z - a->pos.z) * q / 4), gy;
+					SVec3 nn;
+					struct QuadBlock *qb;
+					if (!CtruNav_Ground(x, y, z, &gy, &nn, &qb, 0))
+						none++;
+					else if (CtruNav_Slow(qb->terrain_type))
+						slow++;
+					else
+						road++;
+				}
+			}
+			Platform_Log("[navaudit] level %d path %d: samples on road %d, slowing terrain %d, no ground %d; jumps %d\n", (int)sdata->gGT->levelID, path, road, slow, none, jumps);
+		}
+	}
+#endif
+	s_ctruNavSamples = samples;
 	return 1;
 }
 
@@ -363,6 +570,9 @@ struct NavHeader *CTRU_NavGen_Path(int index)
 		return NULL;
 	/* BOTS_InitNavPath asks for paths 0, 1 and 2 at each level's start. */
 	if (index == 0)
+	{
 		s_ctruNavReady = CtruNav_Build(lev);
+		s_ctruNavLevel = lev;
+	}
 	return s_ctruNavReady ? &s_ctruNav[index].header : NULL;
 }

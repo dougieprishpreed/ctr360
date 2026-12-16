@@ -245,6 +245,11 @@ int RB_CrateWeapon_LInC(struct Instance *crateInst, struct Thread *collidingTh, 
 {
 	struct Thread *crateThread;
 	s32 result;
+#ifdef CTR_BEHOST
+	if (getenv("BEHOST_NAVAUDIT"))
+		Platform_Log("[crate] frame %d level %d: weapon box at %d %d %d touched (thread %s)\n", (int)sdata->frameCounter, (int)sdata->gGT->levelID, crateInst->matrix.t[0],
+		             crateInst->matrix.t[1], crateInst->matrix.t[2], crateInst->thread ? "live" : "new");
+#endif
 
 	crateThread = crateInst->thread;
 	if (crateThread == NULL)

@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <common.h>
 
 enum
@@ -747,6 +748,11 @@ void BOTS_ThTick_RevEngine(struct Thread *botThread)
 void BOTS_MaskGrab(struct Thread *botThread)
 {
 	struct Driver *bot = botThread->object;
+#ifdef CTR_BEHOST
+	if (getenv("BEHOST_NAVAUDIT"))
+		Platform_Log("[botaudit] level %d frame %d: mask grab bot path %d at nav frame %d\n", (int)sdata->gGT->levelID, (int)sdata->frameCounter,
+		             (int)bot->botData.botPath, (int)(bot->botData.botNavFrame - sdata->NavPath_ptrNavFrameArray[bot->botData.botPath]));
+#endif
 	struct NavFrame *frame = bot->botData.botNavFrame;
 	struct NavFrame *nextFrame = frame + 1;
 
@@ -924,6 +930,49 @@ void BOTS_Killplane(struct Thread *botThread)
 	return;
 }
 
+
+#ifdef CTR_BEHOST
+/* BEHOST_NAVAUDIT: what the bots' ground probes find under them, per 600
+ * game frames: road, slowing terrain (off the road), or nothing. */
+static void BOTS_BehostCensus(struct Driver *bot)
+{
+	static int s_on = -1, s_road, s_slow, s_none, s_lastFrame;
+	const struct QuadBlock *q = NULL;
+	if (s_on < 0)
+		s_on = getenv("BEHOST_NAVAUDIT") != NULL;
+	if (!s_on || (sdata->gGT->gameMode1 & START_OF_RACE) != 0)
+		return;
+	{
+		/* the tick's own scratch state is kept: the census must not steer the race */
+		static struct ScratchpadStruct s_saved;
+		struct ScratchpadStruct *sps = CTR_SCRATCHPAD_PTR(struct ScratchpadStruct, 0x108);
+		s16 x = (s16)(bot->botData.positionBackup.x >> 8), y = (s16)(bot->botData.positionBackup.y >> 8), z = (s16)(bot->botData.positionBackup.z >> 8);
+		SVec3 top = {.x = x, .y = (s16)(y - 0x100), .z = z}, bottom = {.x = x, .y = (s16)(y + 0x40), .z = z};
+		memcpy(&s_saved, sps, sizeof(s_saved));
+		sps->ptr_mesh_info = sdata->gGT->level1->ptr_mesh_info;
+		sps->Union.QuadBlockColl.quadFlagsWanted = QUADBLOCK_FLAG_GROUND;
+		sps->Union.QuadBlockColl.quadFlagsIgnored = 0;
+		sps->Union.QuadBlockColl.searchFlags = COLL_SEARCH_HIGH_LOD;
+		COLL_SearchBSP_CallbackQUADBLK(&top, &bottom, sps, 0);
+		if (sps->boolDidTouchQuadblock != 0)
+			q = sps->hit.ptrQuadblock;
+		memcpy(sps, &s_saved, sizeof(s_saved));
+	}
+	if (q == NULL)
+		s_none++;
+	else if (q->terrain_type == TERRAIN_GRASS || q->terrain_type == TERRAIN_MUD || q->terrain_type == TERRAIN_SLOWGRASS || q->terrain_type == TERRAIN_SLOWDIRT ||
+	         q->terrain_type == TERRAIN_WATER)
+		s_slow++;
+	else
+		s_road++;
+	if (sdata->frameCounter / 600 != s_lastFrame / 600)
+	{
+		Platform_Log("[botaudit] level %d frame %d: bot probes road %d, slowing terrain %d, none %d\n", (int)sdata->gGT->levelID, (int)sdata->frameCounter, s_road, s_slow, s_none);
+		s_road = s_slow = s_none = 0;
+	}
+	s_lastFrame = sdata->frameCounter;
+}
+#endif
 
 void BOTS_ThTick_Drive(struct Thread *botThread)
 {
@@ -2862,6 +2911,9 @@ FinishHazardTimerUpdate:
 	botDriver->botData.ai_rotY_608 = (s16)CTR_MipsAddLo((u16)botDriver->botData.ai_rotY_608, CTR_MipsSra(camRot, 3));
 	botDriver->botData.ai_rotY_608 &= 0xfff;
 
+#ifdef CTR_BEHOST
+	BOTS_BehostCensus(botDriver);
+#endif
 	if (botThread->modelIndex == DYNAMIC_PLAYER)
 	{
 		s16 probeX = (s16)CTR_MipsSra(CTR_MipsAddLo(botDriver->botData.positionBackup.x, botDriver->botData.aiPhysics.velocity.x), 8);

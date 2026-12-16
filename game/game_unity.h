@@ -103,6 +103,7 @@
 #include "CTRU/CTRU_Modes.c"
 #include "CTRU/CTRU.c"
 #include "CTRU/CTRU_NavGen.c"
+#include "CTRU/CTRU_Crates.c"
 #include "LOAD/LOAD_Callbacks.c"
 #include "LOAD/LOAD_ModelPtrs.c"
 #include "LOAD/LOAD_File.c"

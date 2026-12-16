@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <platform/native_disc_image.h>
 #include <string.h>
 
@@ -64,6 +65,76 @@ void CTRU_OnLevelLoaded(struct Level *level)
 #ifdef CTR_BEHOST
 	Platform_Log("[ctru] level hook: levelID %d gameMode1 %08x players %d spawn1 %d %d %d\n", (int)gGT->levelID, (unsigned)gGT->gameMode1,
 	             (int)gGT->numPlyrCurrGame, level->DriverSpawn[1].pos.x, level->DriverSpawn[1].pos.y, level->DriverSpawn[1].pos.z);
+	if (getenv("BEHOST_CUSTOMLOD"))
+	{
+		extern int g_ctruCustomTrackLod;
+		g_ctruCustomTrackLod = atoi(getenv("BEHOST_CUSTOMLOD"));
+	}
+	if (getenv("BEHOST_INSTDUMP"))
+	{
+		/* the level's models and placed instances (item boxes are PU_RANDOM_CRATE) */
+		for (int m = 0; m < 0xe2; m++)
+			if (gGT->modelPtr[m])
+				Platform_Log("[instdump] level %d global model %d %.16s\n", (int)gGT->levelID, m, gGT->modelPtr[m]->name);
+		for (u32 i = 0; i < level->numModels && level->ptrModelsPtrArray; i++)
+			if (level->ptrModelsPtrArray[i])
+				Platform_Log("[instdump] level %d model %u %.16s id %d\n", (int)gGT->levelID, i, level->ptrModelsPtrArray[i]->name, (int)level->ptrModelsPtrArray[i]->id);
+		for (u32 i = 0; i < level->numInstances && level->ptrInstDefs; i++)
+		{
+			const struct InstDef *d = &level->ptrInstDefs[i];
+			Platform_Log("[instdump] level %d inst %u %.16s modelID %d pos %d %d %d rot %d %d %d scale %d %d %d model %.16s\n", (int)gGT->levelID, i, d->name, d->modelID,
+			             d->pos.x, d->pos.y, d->pos.z, d->rot.x, d->rot.y, d->rot.z, d->scale.x, d->scale.y, d->scale.z, d->model ? d->model->name : "-");
+			if (d->modelID == PU_RANDOM_CRATE && level->ptr_mesh_info)
+			{
+				/* how high retail sets its item boxes over the ground below them */
+				struct ScratchpadStruct *sps = CTR_SCRATCHPAD_PTR(struct ScratchpadStruct, 0x108);
+				SVec3 top = {.x = d->pos.x, .y = (s16)(d->pos.y - 0x400), .z = d->pos.z}, bottom = {.x = d->pos.x, .y = (s16)(d->pos.y + 0x40), .z = d->pos.z};
+				sps->ptr_mesh_info = level->ptr_mesh_info;
+				sps->Union.QuadBlockColl.quadFlagsWanted = QUADBLOCK_FLAG_GROUND;
+				sps->Union.QuadBlockColl.quadFlagsIgnored = 0;
+				sps->Union.QuadBlockColl.searchFlags = COLL_SEARCH_HIGH_LOD;
+				COLL_SearchBSP_CallbackQUADBLK(&top, &bottom, sps, 0);
+				Platform_Log("[instdump] level %d crate %u over ground %d (hit %d)\n", (int)gGT->levelID, i,
+				             sps->boolDidTouchQuadblock ? d->pos.y - sps->Union.QuadBlockColl.hitPos.y : -9999, (int)sps->boolDidTouchQuadblock);
+			}
+		}
+	}
+	if (getenv("BEHOST_VERTSTATS") && level->ptr_mesh_info)
+	{
+		/* Near-duplicate vertices: distinct quadblock vertices a unit or two
+		 * apart project to different pixels, so the faces between them crack. */
+		const struct mesh_info *mi = level->ptr_mesh_info;
+		const struct LevVertex *va = mi->ptrVertexArray;
+		int nv = mi->numVertex, counts[5] = {0}, used = 0;
+		unsigned char *inUse = (unsigned char *)calloc((size_t)nv + 1, 1);
+		for (int q = 0; q < mi->numQuadBlock; q++)
+			for (int k = 0; k < 9; k++)
+				if (mi->ptrQuadBlockArray[q].index[k] < nv)
+					inUse[mi->ptrQuadBlockArray[q].index[k]] = 1;
+		for (int i = 0; i < nv; i++)
+		{
+			if (!inUse[i])
+				continue;
+			used++;
+			int best = 99;
+			for (int j = 0; j < nv; j++)
+			{
+				if (j == i || !inUse[j])
+					continue;
+				int dx = abs(va[i].pos.x - va[j].pos.x), dy = abs(va[i].pos.y - va[j].pos.y), dz = abs(va[i].pos.z - va[j].pos.z);
+				int d = dx > dy ? dx : dy;
+				d = d > dz ? d : dz;
+				if (d < best)
+					best = d;
+				if (best == 0)
+					break;
+			}
+			counts[best == 0 ? 0 : best <= 1 ? 1 : best <= 2 ? 2 : best <= 4 ? 3 : 4]++;
+		}
+		Platform_Log("[vertstats] level %d quadblocks %d vertices %d used %d: nearest other vertex 0 units %d, 1 %d, 2 %d, 3-4 %d, farther %d\n", (int)gGT->levelID,
+		             mi->numQuadBlock, nv, used, counts[0], counts[1], counts[2], counts[3], counts[4]);
+		free(inUse);
+	}
 #endif
 	/* The mod spreads the grid when two or more players race: its custom tracks
 	 * carry no AI paths, so nothing else shares the start. The port generates
@@ -75,6 +146,7 @@ void CTRU_OnLevelLoaded(struct Level *level)
 		CTRU_SpreadStartGrid(level);
 	}
 
+	CTRU_Crates_OnLevelLoaded(level);
 	CTRU_ModesOnLevelLoaded(level);
 }
 

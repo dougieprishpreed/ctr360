@@ -430,6 +430,13 @@ static bool s_gpuPolyBlendsWhole;
 // PlayStation pixel is 2.5 to 3.3 wide.
 #define NATIVE_GPU_SEAM_MIN_AREA2_CTRU 16
 int g_nativeCloseSeamsMinArea2 = NATIVE_GPU_SEAM_MIN_AREA2;
+// Large polygons (twice the area at least g_nativeSeamBigArea2: the nearby
+// ground the level drawer splits) grow by g_nativeSeamBigGrowth64 (1/64 pixel)
+// instead. The drawer projects each split point on its own and the GTE drops
+// the fraction, so a point on the neighbour's straight edge lands up to 1.4
+// pixels off it: wider than two half-pixel growths close (thin cracks behind
+// the kart on CTR Unlimited's Crow Forest).
+int g_nativeSeamBigArea2 = 2048, g_nativeSeamBigGrowth64 = 64; /* [debug] seam_big = 0: half a pixel throughout */
 // Corners further out than this (well off screen) keep the area in range.
 #define NATIVE_GPU_SEAM_COORD_LIMIT 4096
 
@@ -442,7 +449,7 @@ static s8 NativeGpu_SeamLane(float offset)
 static void NativeGpu_CloseSeams(GrVertex *vertex, int count, const VERTTYPE *prim)
 {
 	int area2 = 0;
-	float x[4], y[4], nx[4], ny[4], side;
+	float x[4], y[4], nx[4], ny[4], side, growth64;
 
 	if (!g_nativeCloseSeams || (s_nativeUIPass != 0) || !activeDrawEnv.dfe || s_gpuPolyBlendsWhole ||
 	    ((const u8 *)prim < g_nativeLevelPrimStart) || ((const u8 *)prim >= g_nativeLevelPrimEnd))
@@ -467,6 +474,18 @@ static void NativeGpu_CloseSeams(GrVertex *vertex, int count, const VERTTYPE *pr
 		return;
 	}
 	side = (area2 > 0) ? 1.0f : -1.0f;
+#ifdef CTR_BEHOST
+	{
+		static int s_env = -1; /* BEHOST_SEAMBIG=area2:growth64 */
+		if (s_env < 0)
+		{
+			s_env = getenv("BEHOST_SEAMBIG") != NULL;
+			if (s_env)
+				sscanf(getenv("BEHOST_SEAMBIG"), "%d:%d", &g_nativeSeamBigArea2, &g_nativeSeamBigGrowth64);
+		}
+	}
+#endif /* CTR_BEHOST */
+	growth64 = ((area2 >= g_nativeSeamBigArea2) || (area2 <= -g_nativeSeamBigArea2)) ? (float)g_nativeSeamBigGrowth64 : NATIVE_GPU_SEAM_GROWTH * 64.0f;
 
 	for (int i = 0; i < count; i++)
 	{
@@ -492,7 +511,7 @@ static void NativeGpu_CloseSeams(GrVertex *vertex, int count, const VERTTYPE *pr
 		int prev = (i == 0) ? count - 1 : i - 1;
 		float sx = nx[prev] + nx[i], sy = ny[prev] + ny[i];
 		float d = 1.0f + nx[prev] * nx[i] + ny[prev] * ny[i];
-		float reach = (NATIVE_GPU_SEAM_GROWTH * 64.0f) / ((d > 0.125f) ? d : 0.125f);
+		float reach = growth64 / ((d > 0.125f) ? d : 0.125f);
 		vertex[i]._p0 = NativeGpu_SeamLane(sx * reach);
 		vertex[i]._p1 = NativeGpu_SeamLane(sy * reach);
 	}
@@ -1166,6 +1185,7 @@ void DrawSplit(const GPUDrawSplit *split)
  * so the run draws as one batch of the other pass, in the same order. CTR
  * Unlimited's custom tracks mark nearly every face semi-transparent: ~1,500 splits
  * a frame on its slot 24. */
+int g_nativeCombinedSTP = 1;
 static int NativeGpu_SameSplitState(const GPUDrawSplit *a, const GPUDrawSplit *b)
 {
 	return a->blendMode == b->blendMode && a->texFormat == b->texFormat && a->textureId == b->textureId &&
@@ -1180,6 +1200,22 @@ static int NativeGpu_SameSplitState(const GPUDrawSplit *a, const GPUDrawSplit *b
 #endif
 	    ;
 }
+
+#if defined(CTR_XSDK)
+/* A split that draws every texel opaque: not semi-transparent, or textured
+ * semi-transparent with only opaque texels (PS1 blends only STP texels). */
+static int NativeGpu_OpaqueSplit(const GPUDrawSplit *s, int kind)
+{
+	return s->numVerts > 0 && (s->psxTexturedSemiTrans ? (kind == 1) : (s->blendMode == BM_NONE));
+}
+static int NativeGpu_SameOpaqueState(const GPUDrawSplit *a, const GPUDrawSplit *b)
+{
+	GPUDrawSplit t = *b;
+	t.blendMode = a->blendMode;
+	t.psxTexturedSemiTrans = a->psxTexturedSemiTrans;
+	return NativeGpu_SameSplitState(a, &t);
+}
+#endif
 
 static void DrawSplitRange(const GPUDrawSplit *split, int numVerts, int stpPasses)
 {
@@ -1238,6 +1274,9 @@ static void DrawSplitRange(const GPUDrawSplit *split, int numVerts, int stpPasse
 		// PS1 textured ABE only blends texels whose sampled 16-bit color has STP
 		// set; non-STP texels remain opaque. Native split state is per draw,
 		// so draw this primitive-sized split twice with shader-side STP masks.
+#ifdef CTR_BEHOST
+		{ extern unsigned g_bhSplitStats[16]; g_bhSplitStats[13] += ((stpPasses & 1) != 0) + ((stpPasses & 2) != 0) + ((stpPasses & 4) != 0); }
+#endif
 		if (stpPasses & 1)
 		{
 			NativeRenderer_SetBlendMode(BM_NONE);
@@ -1250,11 +1289,24 @@ static void DrawSplitRange(const GPUDrawSplit *split, int numVerts, int stpPasse
 			NativeRenderer_SetPSXTextureSemiTransPass(2);
 			NativeRenderer_DrawTriangles(split->startVertex, numVerts / 3);
 		}
+#if defined(CTR_XSDK)
+		if (stpPasses & 4)
+		{
+			/* The whole run once more in its own order, each texel replacing or
+			 * blending (psx.frag passes 3-5), without the seam growth. */
+			NativeRenderer_SetBlendMode(split->blendMode);
+			NativeRenderer_SetPSXTextureSemiTransPass(split->blendMode == BM_AVERAGE ? 3 : (split->blendMode == BM_ADD ? 4 : 5));
+			NativeRenderer_DrawTriangles(split->startVertex, numVerts / 3);
+		}
+#endif
 
 		NativeRenderer_SetPSXTextureSemiTransPass(0);
 	}
 	else
 	{
+#ifdef CTR_BEHOST
+		{ extern unsigned g_bhSplitStats[16]; g_bhSplitStats[13]++; }
+#endif
 		NativeRenderer_SetBlendMode(split->blendMode);
 		NativeRenderer_SetPSXTextureSemiTransPass(0);
 		NativeRenderer_DrawTriangles(split->startVertex, numVerts / 3);
@@ -1329,6 +1381,30 @@ void DrawAllSplits()
 	NativeRenderer_UpdateVertexBuffer(s_gpu.vertexBuffer, s_gpu.vertexIndex);
 	Platform_Log("[trace] DrawAllSplits: vertex upload returned\n");
 
+#ifdef CTR_BEHOST
+	{
+		static int s_env = -1; /* CTR_COMBINED_STP=0: the per-polygon passes */
+		if (s_env < 0) { s_env = getenv("CTR_COMBINED_STP") != NULL; if (s_env) g_nativeCombinedSTP = atoi(getenv("CTR_COMBINED_STP")); }
+	}
+#endif
+#ifdef CTR_BEHOST
+	{
+		extern unsigned g_bhSplitStats[16];
+		for (int i = 1; i <= s_gpu.splitIndex; i++)
+		{
+			const GPUDrawSplit *a = &s_gpu.splits[i];
+			if (a->numVerts <= 0) continue;
+			if (a->psxTexturedSemiTrans && a->blendMode != BM_SUBTRACT && !a->psxDrawMaskSet)
+			{
+				while (i < s_gpu.splitIndex && s_gpu.splits[i + 1].startVertex == a->startVertex + a->numVerts && NativeGpu_SameSplitState(a, &s_gpu.splits[i + 1]))
+					a = &s_gpu.splits[++i];
+				g_bhSplitStats[14]++;
+			}
+			else
+				g_bhSplitStats[14] += a->psxTexturedSemiTrans ? 2 : 1;
+		}
+	}
+#endif
 	for (int i = 1; i <= s_gpu.splitIndex; i++)
 	{
 		const GPUDrawSplit *split = &s_gpu.splits[i];
@@ -1337,6 +1413,85 @@ void DrawAllSplits()
 #endif
 		int kind = split->psxTexturedSemiTrans && split->numVerts > 0 ?
 		           NativeRenderer_PSXTexelKind(s_gpu.vertexBuffer + split->startVertex, split->numVerts, split->texFormat) : 0;
+#ifdef CTR_BEHOST
+		{
+			/* BEHOST_SPLITCENSUS: splits per frame by textured-semi kind and blend mode,
+			 * and what ends each run (index 0..3 kinds, [4+blend] for mixed ones). */
+			extern unsigned g_bhSplitStats[16];
+			g_bhSplitStats[split->psxTexturedSemiTrans ? (kind & 3) : 3 + 0]++;
+			if (split->psxTexturedSemiTrans && kind == 0) g_bhSplitStats[4 + (split->blendMode & 7)]++;
+			if (!split->psxTexturedSemiTrans) g_bhSplitStats[12]++;
+		}
+#endif
+#if defined(CTR_XSDK)
+		/* [debug] combined_stp (default 1), part one: opaque and semi-transparent
+		 * faces whose texels are all opaque draw alike, so a run of them is one
+		 * draw. CTR Unlimited's Lost City marks ~450 such faces semi-transparent a
+		 * frame, between its opaque ones. */
+		if (g_nativeCombinedSTP && NativeGpu_OpaqueSplit(split, kind))
+		{
+			int numVerts = split->numVerts, merged = 0;
+			while (i < s_gpu.splitIndex)
+			{
+				const GPUDrawSplit *next = &s_gpu.splits[i + 1];
+				if (next->startVertex != split->startVertex + numVerts || !NativeGpu_SameOpaqueState(split, next) ||
+				    !NativeGpu_OpaqueSplit(next, next->psxTexturedSemiTrans ? NativeRenderer_PSXTexelKind(s_gpu.vertexBuffer + next->startVertex, next->numVerts, next->texFormat) : 0))
+				{
+					break;
+				}
+				i++;
+				merged = 1;
+#ifdef _XBOX
+				NativeGpu_CaptureHUD(next, s_gpu.vertexBuffer);
+#endif
+				numVerts += next->numVerts;
+			}
+			if (merged || split->psxTexturedSemiTrans)
+			{
+				GPUDrawSplit opaque = *split;
+				opaque.psxTexturedSemiTrans = false;
+				opaque.blendMode = BM_NONE;
+				DrawSplitRange(&opaque, numVerts, 0);
+			}
+			else
+			{
+				DrawSplitRange(split, numVerts, 0);
+			}
+			continue;
+		}
+		/* part two: a run of textured semi-transparent
+		 * polygons with mixed texels draws in two draws, not two a polygon (CTR
+		 * Unlimited's Crow Forest: ~300 such polygons a frame, ~900 draws). The
+		 * opaque texels first, grown over the seams as before; then every texel in
+		 * the original order, each replacing or blending. The second draw repeats
+		 * the first's opaque texels, so a later polygon still covers an earlier
+		 * one's blended texels; only the seam growth band can differ. */
+		if (g_nativeCombinedSTP && split->psxTexturedSemiTrans && split->numVerts > 0 && split->blendMode != BM_SUBTRACT &&
+		    !split->psxDrawMaskSet && split->psxTextureOutputSTP)
+		{
+			/* Texel kinds present in the run: 1 opaque, 2 STP (0, mixed or not
+			 * known, counts as both). A run of one kind needs only its pass. */
+			int numVerts = split->numVerts, kinds = (kind == 0) ? 3 : kind;
+			while (i < s_gpu.splitIndex)
+			{
+				const GPUDrawSplit *next = &s_gpu.splits[i + 1];
+				int nextKind;
+				if (next->startVertex != split->startVertex + numVerts || next->numVerts <= 0 || !NativeGpu_SameSplitState(split, next))
+				{
+					break;
+				}
+				nextKind = NativeRenderer_PSXTexelKind(s_gpu.vertexBuffer + next->startVertex, next->numVerts, next->texFormat);
+				kinds |= (nextKind == 0) ? 3 : nextKind;
+				i++;
+#ifdef _XBOX
+				NativeGpu_CaptureHUD(next, s_gpu.vertexBuffer);
+#endif
+				numVerts += next->numVerts;
+			}
+			DrawSplitRange(split, numVerts, (kinds == 3) ? (1 | 4) : kinds);
+			continue;
+		}
+#endif
 		if (kind == 0)
 		{
 			DrawSplit(split);

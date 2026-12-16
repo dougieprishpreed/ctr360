@@ -2318,6 +2318,15 @@ void *RenderBucket_QueueLevInstances(struct CameraDC *cDC, struct OTMem *otState
 		}
 	}
 
+	/* the item boxes the port adds to CTR Unlimited's custom tracks: their PVS
+	 * lists name no instances (game/CTRU/CTRU_Crates.c) */
+	{
+		struct Instance **crates = CTRU_Crates_VisList();
+		for (int player = count - 1; (player >= 0) && (crates != NULL); player--)
+			for (struct Instance **c = crates; *c != NULL; c++)
+				entry = RenderBucket_QueueDraw(*c, entry, player, lodMask, gameMode1, &queueState);
+	}
+
 #ifdef CTR_NATIVE
 	if (otState != 0)
 #endif

@@ -116,6 +116,12 @@ void main() {
     // (see above): dither, page and texel range are never negative, so this adds 0.
     result=vec4(c.rgb,s.flags.y+min(min(tc.w,page.x),min(uvRange.x,0.0)));
 #else
-    result=vec4(c.rgb,min(1.0,s.flags.y+s.flags.z*stp));
+    // Passes 3-5 draw a textured semi-transparent run in one draw: opaque texels
+    // replace (alpha 0, the destination's weight), STP texels blend as average
+    // (weight 128/255, which still reads back as STP), add or quarter-add (1).
+    // Their pipelines blend src + dst * src alpha (XvPipeline 5-7); the draw
+    // sets flags.y/z to those weights and source.x to the STP colour scale - 1
+    // (0 on other passes), so this costs one multiply-add.
+    result=vec4(c.rgb+c.rgb*(s.source.x*stp),min(1.0,s.flags.y+s.flags.z*stp));
 #endif
 }

@@ -233,6 +233,8 @@ static void RenderLists_PushChild(struct BSP *bspRoot, const int *visLeafList, s
 	*stack = record + 1;
 }
 
+int g_ctruCustomTrackLod = 1;
+
 static int RenderLists_Walk1P2P(struct BSP *bspRoot, const int *visLeafList, struct PushBuffer *pb, void *LevRenderList, struct VisMemBspListNode *bspList,
                                 u8 numPlyr)
 {
@@ -243,8 +245,13 @@ static int RenderLists_Walk1P2P(struct BSP *bspRoot, const int *visLeafList, str
 	int lodDistanceThreshold = (numPlyr == 1) ? CTR_SCRATCHPAD_PTR(struct MainRenderLevelGeometryScratch, 0)->bspLodDistanceThreshold : 0x1540;
 
 	/* CTR Unlimited zeroes the depth this compares (its render loop rewrites the
-	 * mfc2 at 0x80070090 to "ori t0, zero, 0"), so every leaf takes the near lists. */
-	if (g_ctrUnlimited)
+	 * mfc2 at 0x80070090 to "ori t0, zero, 0"), so every leaf takes the near lists.
+	 * Its seven custom tracks carry 3-6 times a retail track's geometry
+	 * (Crow Forest 4,084 quadblocks, Crash Cove 1,806): every leaf in the near
+	 * lists projected 67,128 vertices a frame there against Crash Cove's
+	 * 10,590 (behost). [graphics] custom_track_lod = 1 gives those tracks
+	 * retail's distance LOD back: far leaves take the full-dynamic list. */
+	if (g_ctrUnlimited && !(g_ctruCustomTrackLod && ((u32)(sdata->gGT->levelID - NITRO_COURT) < 7) && ((sdata->gGT->gameMode1 & BATTLE_MODE) == 0)))
 	{
 		lodDistanceThreshold = 0x7fffffff;
 	}

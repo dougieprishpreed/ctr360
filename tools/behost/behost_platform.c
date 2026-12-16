@@ -261,6 +261,7 @@ static void Bh_SampleSignal(int sig, siginfo_t *info, void *context)
 			0;
 #endif
 }
+unsigned g_bhSplitStats[16];
 static void Bh_SampleWrite(void)
 {
 	FILE *f;
@@ -569,8 +570,135 @@ void NativeRenderer_UpdateVertexBuffer(const GrVertex *v, int count) { s_bhVerti
 static u8 s_bhCov[512][1024];
 static unsigned s_bhCovFrames, s_bhCovHoleFrames, s_bhCovMax, s_bhCovSaved;
 static unsigned long s_bhCovSum;
+/* BEHOST_COVSCALE=n (with BEHOST_COVERAGE): coverage at n times the PlayStation
+ * resolution, corners moved by close_seams' growth lanes where psx.vert applies
+ * them (passes 0 and 1), as the console rasterises at 720p: hairline cracks
+ * between polygons show here and not at 1x. Rows 130-215 of the drawn buffer
+ * (the ground in front of the camera with BEHOST_NOSKY). */
+#define BH_COVHI_MAX 4
+static u8 s_bhCovHi[2][216 * BH_COVHI_MAX][512 * BH_COVHI_MAX];
+static int s_bhCovScale = -1;
+static unsigned s_bhCovHiFrames, s_bhCovHiHoleFrames, s_bhCovHiSaved; static unsigned long s_bhCovHiSum;
+/* BEHOST_CRACKLOG=n: for n frames with cracks, the triangles whose edges pass
+ * within 2 PlayStation pixels of the crack pixel nearest the camera. */
+#define BH_TRILOG_MAX 32768
+static struct { GrVertex v[3]; int pass; } s_bhTriLog[BH_TRILOG_MAX];
+static int s_bhTriLogCount, s_bhCrackLogs = -1;
+static void Bh_CovTriangleHi(const GrVertex *a)
+{
+	int S = s_bhCovScale, grown = s_bhSeamPass <= 1, r, i, minx, maxx, miny, maxy, x, y;
+	float X[3], Y[3], area;
+	if (s_bhCrackLogs < 0) s_bhCrackLogs = getenv("BEHOST_CRACKLOG") ? atoi(getenv("BEHOST_CRACKLOG")) : 0;
+	if (s_bhCrackLogs > 0 && s_bhTriLogCount < BH_TRILOG_MAX)
+	{
+		memcpy(s_bhTriLog[s_bhTriLogCount].v, a, sizeof(GrVertex) * 3);
+		s_bhTriLog[s_bhTriLogCount++].pass = s_bhSeamPass;
+	}
+	for (i = 0; i < 3; i++)
+	{
+		X[i] = (float)a[i].x + (grown ? a[i]._p0 / 64.0f : 0.0f);
+		Y[i] = (float)a[i].y + (grown ? a[i]._p1 / 64.0f : 0.0f);
+	}
+	area = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0]);
+	if (area == 0.0f) return;
+	for (r = 0; r < 2; r++)
+	{
+		float top = r * 256.0f;
+		float lx = X[0], hx = X[0], ly = Y[0], hy = Y[0];
+		for (i = 1; i < 3; i++) { if (X[i] < lx) lx = X[i]; if (X[i] > hx) hx = X[i]; if (Y[i] < ly) ly = Y[i]; if (Y[i] > hy) hy = Y[i]; }
+		minx = (int)((lx) * S) - 1; maxx = (int)((hx) * S) + 1; miny = (int)((ly - top) * S) - 1; maxy = (int)((hy - top) * S) + 1;
+		if (minx < 0) minx = 0;
+		if (miny < 130 * S) miny = 130 * S;
+		if (maxx > 512 * S - 1) maxx = 512 * S - 1;
+		if (maxy > 216 * S - 1) maxy = 216 * S - 1;
+		for (y = miny; y <= maxy; y++)
+			for (x = minx; x <= maxx; x++)
+			{
+				float px = (x + 0.5f) / S, py = (y + 0.5f) / S + top;
+				float e0 = (X[1] - X[0]) * (py - Y[0]) - (Y[1] - Y[0]) * (px - X[0]);
+				float e1 = (X[2] - X[1]) * (py - Y[1]) - (Y[2] - Y[1]) * (px - X[1]);
+				float e2 = (X[0] - X[2]) * (py - Y[2]) - (Y[0] - Y[2]) * (px - X[2]);
+				if ((e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0))
+					s_bhCovHi[r][y][x] = 1;
+			}
+	}
+}
+static void Bh_CovHiFrameEnd(int r, int counted)
+{
+	int S = s_bhCovScale, x, y;
+	unsigned holes = 0;
+	if (S <= 0) return;
+	for (y = 130 * S; y < 216 * S; y++)
+		for (x = 0; x < 512 * S; x++)
+			holes += !s_bhCovHi[r][y][x];
+	if (counted && holes >= 4 && holes < 3000 && s_bhCrackLogs > 0)
+	{
+		/* the crack pixel nearest the camera (lowest on screen) */
+		int hx = -1, hy = -1, t;
+		for (y = 216 * S - 1; y >= 130 * S && hx < 0; y--)
+			for (x = 0; x < 512 * S; x++)
+				if (!s_bhCovHi[r][y][x]) { hx = x; hy = y; break; }
+		if (hx >= 0)
+		{
+			float px = (hx + 0.5f) / S, py = (hy + 0.5f) / S + r * 256;
+			s_bhCrackLogs--;
+			Platform_Log("[crack] frame %d holes %u pixel %.2f,%.2f (psx, buffer %d)\n", s_bhFrame, holes, px, py - r * 256, r);
+			for (t = 0; t < s_bhTriLogCount; t++)
+			{
+				const GrVertex *v = s_bhTriLog[t].v;
+				float best = 1e9f;
+				int e;
+				for (e = 0; e < 3; e++)
+				{
+					float ax = v[e].x, ay = v[e].y, bx = v[(e + 1) % 3].x, by = v[(e + 1) % 3].y;
+					float dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, u = l2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0, d;
+					if (u < 0) u = 0;
+					if (u > 1) u = 1;
+					d = (ax + u * dx - px) * (ax + u * dx - px) + (ay + u * dy - py) * (ay + u * dy - py);
+					if (d < best) best = d;
+				}
+				if (best < 4.0f)
+					fprintf(s_bhLog ? s_bhLog : stderr, "[crack]   tri %d pass %d dist %.2f: (%d,%d g%d,%d uv%d,%d) (%d,%d g%d,%d uv%d,%d) (%d,%d g%d,%d uv%d,%d) page %d clut %d\n", t, s_bhTriLog[t].pass, best,
+					        v[0].x, v[0].y, v[0]._p0, v[0]._p1, v[0].u, v[0].v, v[1].x, v[1].y, v[1]._p0, v[1]._p1, v[1].u, v[1].v, v[2].x, v[2].y, v[2]._p0, v[2]._p1, v[2].u, v[2].v, v[0].page, v[0].clut);
+			}
+		}
+	}
+	s_bhTriLogCount = 0;
+	if (counted)
+	{
+		s_bhCovHiFrames++;
+		s_bhCovHiSum += holes;
+		if (holes >= 4) s_bhCovHiHoleFrames++;
+		if (holes >= 8 && s_bhCovHiSaved < 16 && (s_bhFrame % (getenv("BEHOST_COVEVERY") ? atoi(getenv("BEHOST_COVEVERY")) : 20)) == 0)
+		{
+			char path[512];
+			FILE *f;
+			snprintf(path, sizeof(path), "%s/covhi_%05d.pgm", getenv("BEHOST_ROOT") ? getenv("BEHOST_ROOT") : ".", s_bhFrame);
+			if ((f = fopen(path, "wb")) != NULL)
+			{
+				fprintf(f, "P5 %d %d 255\n", 512 * S, 86 * S);
+				for (y = 130 * S; y < 216 * S; y++)
+					for (x = 0; x < 512 * S; x++)
+						fputc(s_bhCovHi[r][y][x] ? 40 : 255, f);
+				fclose(f);
+				s_bhCovHiSaved++;
+				Platform_Log("[covhi] frame %d holes %u saved %s\n", s_bhFrame, holes, path);
+			}
+		}
+		if (s_bhCovHiFrames == 600)
+		{
+			Platform_Log("[covhi] level %d scale %d frames %u with cracks(>=4 px) %u avg uncovered %lu\n", (int)sdata->gGT->levelID, S, s_bhCovHiFrames, s_bhCovHiHoleFrames, s_bhCovHiSum / s_bhCovHiFrames);
+			s_bhCovHiFrames = s_bhCovHiHoleFrames = 0;
+			s_bhCovHiSum = 0;
+		}
+	}
+	memset(s_bhCovHi, 0, sizeof(s_bhCovHi));
+}
 static void Bh_CovTriangle(const GrVertex *a)
 {
+	if (s_bhCovScale < 0) { s_bhCovScale = getenv("BEHOST_COVSCALE") ? atoi(getenv("BEHOST_COVSCALE")) : 0; if (s_bhCovScale > BH_COVHI_MAX) s_bhCovScale = BH_COVHI_MAX; }
+	if (s_bhCovScale > 0) Bh_CovTriangleHi(a);
+	{
 	int x0 = a[0].x, y0 = a[0].y, x1 = a[1].x, y1 = a[1].y, x2 = a[2].x, y2 = a[2].y;
 	int minx = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2), maxx = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
 	int miny = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2), maxy = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
@@ -592,6 +720,7 @@ static void Bh_CovTriangle(const GrVertex *a)
 			if ((e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0))
 				s_bhCov[y][x] = 1;
 		}
+	}
 }
 /* BEHOST_PROBE (226_00 DrawLevelOvr1P_Probe): this frame's notes on faces
  * over the probe pixel, printed when nothing covered it. */
@@ -647,6 +776,7 @@ static void Bh_CovFrameEnd(void)
 		}
 		s_bhProbeCount = 0;
 	}
+	Bh_CovHiFrameEnd(r, sdata && sdata->gGT && sdata->gGT->levelID < 25 && best < 512 * 216 / 4);
 	/* only race frames with a drawn view (a mostly empty buffer is a load or fade) */
 	if (sdata && sdata->gGT && sdata->gGT->levelID < 25 && best < 512 * 216 / 4)
 	{

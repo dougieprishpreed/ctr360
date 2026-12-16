@@ -47,7 +47,7 @@ static struct {
     unsigned slot;int pending[2],stamped[2],sceneQueued;VkQueryPool timestamps;float timestampPeriod;
     VkDescriptorSetLayout setLayout;VkPipelineLayout pipelineLayout;VkDescriptorPool descriptors;
     VkDescriptorSet sets[5];VkSampler sampler,linearSampler,vramSampler;
-    VkShaderModule shaders[20];VkPipeline pipelines[3][18][5][3];
+    VkShaderModule shaders[20];VkPipeline pipelines[3][18][8][3];
     XvBuffer vertices,uniforms,staging,uploadRows;
     unsigned vertexCursor,vertexBase,vertexCount,uniformCursor,uniformAlignment;
     const GrVertex *sourceVertices;
@@ -391,6 +391,10 @@ static VkPipeline XvPipeline(unsigned pass,int shader,BlendMode blend,int stenci
     if(blend==BM_AVERAGE){attach.srcColorBlendFactor=VK_BLEND_FACTOR_CONSTANT_COLOR;attach.dstColorBlendFactor=VK_BLEND_FACTOR_CONSTANT_COLOR;factor=0.5f;}
     if(blend==BM_SUBTRACT)attach.colorBlendOp=VK_BLEND_OP_REVERSE_SUBTRACT;
     if(blend==BM_ADD_QUATER_SOURCE){attach.srcColorBlendFactor=VK_BLEND_FACTOR_CONSTANT_COLOR;factor=0.25f;}
+    /* 5-7: a textured semi-transparent run in one pass (psx.frag passes 3-5): the
+     * shader scales STP texels' colour and gives them the destination's weight in
+     * alpha (0 for opaque texels), so each texel replaces or blends on its own. */
+    if(blend>=5){attach.blendEnable=VK_TRUE;attach.srcColorBlendFactor=VK_BLEND_FACTOR_ONE;attach.dstColorBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;}
     VkPipelineColorBlendStateCreateInfo cb={.sType=VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,.attachmentCount=1,.pAttachments=&attach,.blendConstants={factor,factor,factor,factor}};
     VkDynamicState dynamicStates[]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dynamic={.sType=VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,.dynamicStateCount=2,.pDynamicStates=dynamicStates};
@@ -557,7 +561,8 @@ extern int g_nativeNearGeometry;
 static void XvConfig(const char *section,const char *key,const char *value,void *context)
 {
     (void)context;
-    if(!strcmp(section,"debug")){if(!strcmp(key,"self_test"))xvSelfTest=value[0]=='1';if(!strcmp(key,"stage_time"))g_xsdkStageTime=value[0]=='1';return;}
+    if(!strcmp(section,"debug")){if(!strcmp(key,"self_test"))xvSelfTest=value[0]=='1';if(!strcmp(key,"stage_time"))g_xsdkStageTime=value[0]=='1';if(!strcmp(key,"combined_stp")){extern int g_nativeCombinedSTP;g_nativeCombinedSTP=value[0]=='1';}if(!strcmp(key,"seam_big")&&value[0]=='0'){extern int g_nativeSeamBigArea2;g_nativeSeamBigArea2=1<<30;}return;}
+    if(!strcmp(section,"gameplay")){if(!strcmp(key,"custom_track_item_boxes")){extern int g_ctruCustomTrackItemBoxes;g_ctruCustomTrackItemBoxes=value[0]=='1';}return;}
     if(strcmp(section,"graphics"))return;
     // interpolation = 2 keeps menus, the hub, cutscenes and results at 30 FPS.
     if(!strcmp(key,"interpolation") && !strcmp(value,"2")){g_nativeHDEnableInterpolation=2;return;}
@@ -571,6 +576,7 @@ static void XvConfig(const char *section,const char *key,const char *value,void 
     if(!strcmp(key,"psx_poly_limit"))g_nativePsxPolyLimit=enabled;
     if(!strcmp(key,"near_geometry"))g_nativeNearGeometry=enabled;
     if(!strcmp(key,"steady"))xvSteady=enabled;
+    if(!strcmp(key,"custom_track_lod")){extern int g_ctruCustomTrackLod;g_ctruCustomTrackLod=enabled;}
 }
 int NativeRenderer_InitialiseRender(char *name,int width,int height,int fullscreen)
 {
@@ -578,9 +584,9 @@ int NativeRenderer_InitialiseRender(char *name,int width,int height,int fullscre
     NativeConfig_Read("game:/ctr360.ini",XvConfig,NULL);
     VIDEO_MODE video={0};VdQueryVideoMode(&video);
     NativeHD_WidenSplitScreenHud();
-    Platform_Log("[graphics] interpolation=%d steady=%d texture_filter=%d edge_aa=%d widescreen=%d close_seams=%d psx_poly_limit=%d near_geometry=%d output=%ux%u%s self_test=%d screenshot=%d\n",
+    Platform_Log("[graphics] interpolation=%d steady=%d texture_filter=%d edge_aa=%d widescreen=%d close_seams=%d psx_poly_limit=%d near_geometry=%d custom_track_lod=%d output=%ux%u%s self_test=%d screenshot=%d\n",
         g_nativeHDEnableInterpolation,xvSteady,g_cfg_bilinearFiltering,xvEdgeAA,g_nativeHDWidescreen,g_nativeCloseSeams,g_nativePsxPolyLimit,g_nativeNearGeometry,
-        (unsigned)video.display_width,(unsigned)video.display_height,video.is_widescreen?" widescreen":"",xvSelfTest,xvScreenshots);
+        ({extern int g_ctruCustomTrackLod;g_ctruCustomTrackLod;}),(unsigned)video.display_width,(unsigned)video.display_height,video.is_widescreen?" widescreen":"",xvSelfTest,xvScreenshots);
     const char *instanceExtensions[]={VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_DISPLAY_EXTENSION_NAME};
     const char *deviceExtensions[]={VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     VkApplicationInfo app={.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO,.pApplicationName="ctr360 xSDK experimental",.apiVersion=VK_API_VERSION_1_0};
@@ -786,11 +792,24 @@ static void XvDrawTriangles(int first,int triangles,int filtering)
     xv.state.scale[2]=xv.offscreen?1.0f:0.0f;xv.state.scale[3]=(float)xv.format;
     xv.state.flags[3]=filtering;
     if(g_dbg_texturelessMode)xv.state.scale[3]=3;
-    XvBindUniform(&xv.state,0);
+    {
+        /* Passes 3-5 (one draw for a textured semi-transparent run): STP texels
+         * weigh 128/255 (average) or 1 (add, quarter-add) with colour scaled by
+         * 0.5/1/0.25; opaque ones weigh 0. psx.frag's alpha y + z*stp and colour
+         * rgb*(1 + source.x*stp) take these per draw (source is the copy quad's). */
+        XvUniform u=xv.state;
+        if(u.flags[0]>2.5f){
+            int k=(int)u.flags[0]-3;
+            u.flags[1]=0.0f;u.flags[2]=k==0?128.0f/255.0f:1.0f;
+            u.source[0]=(k==0?0.5f:k==1?1.0f:0.25f)-1.0f;
+        }else u.source[0]=0.0f;
+        XvBindUniform(&u,0);
+    }
     /* Untextured splits retain the draw environment's tpage format. Their
      * white texture ID, not that inherited format, selects vertex color. */
     unsigned shader=(xv.texture==NativeRenderer_GetWhiteTexture() || xv.format==TF_32_BIT_RGBA || g_dbg_texturelessMode)?6:2*(unsigned)xv.format+(xv.state.flags[3]>0.5f);
-    vkCmdBindPipeline(xv.command,VK_PIPELINE_BIND_POINT_GRAPHICS,XvPipeline(0,shader+(xv.offscreen?7:0),xv.blend,xv.drawPrim?1:2));
+    int blend=xv.state.flags[0]>2.5f && shader!=6?(int)xv.state.flags[0]+2:(int)xv.blend;
+    vkCmdBindPipeline(xv.command,VK_PIPELINE_BIND_POINT_GRAPHICS,XvPipeline(0,shader+(xv.offscreen?7:0),(BlendMode)blend,xv.drawPrim?1:2));
     VkDeviceSize offset=xv.vertexBase;vkCmdBindVertexBuffers(xv.command,0,1,&xv.vertices.buffer,&offset);
     xvCost.draws++;xvCost.shaderDraws[shader]++;xvCost.blendDraws[xv.blend]++;xvCost.uiDraws+=xv.ui!=0;
     vkCmdDraw(xv.command,triangles*3,1,first,0);if(!xv.offscreen)xv.mainValid=1;
@@ -1348,7 +1367,7 @@ static void XvDestroyTarget(XvTarget *t)
 void NativeRenderer_Shutdown(void)
 {
     if(!xv.device)return;XvSubmit();vkDeviceWaitIdle(xv.device);
-    for(unsigned p=0;p<3;p++)for(unsigned q=0;q<18;q++)for(unsigned b=0;b<5;b++)for(unsigned st=0;st<3;st++)
+    for(unsigned p=0;p<3;p++)for(unsigned q=0;q<18;q++)for(unsigned b=0;b<8;b++)for(unsigned st=0;st<3;st++)
         if(xv.pipelines[p][q][b][st])vkDestroyPipeline(xv.device,xv.pipelines[p][q][b][st],NULL);
     for(unsigned i=0;i<20;i++)if(xv.shaders[i])vkDestroyShaderModule(xv.device,xv.shaders[i],NULL);
     XvDestroyTarget(&xv.main);XvDestroyTarget(&xv.off);XvDestroyTarget(&xv.vram);

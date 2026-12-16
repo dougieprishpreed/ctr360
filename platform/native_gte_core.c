@@ -327,6 +327,87 @@ internal int GTE_WideSxy(s64 a, int saturated)
 	return (int)(a > NATIVE_GTE_WIDE_SXY_LIMIT ? NATIVE_GTE_WIDE_SXY_LIMIT : a < -NATIVE_GTE_WIDE_SXY_LIMIT ? -NATIVE_GTE_WIDE_SXY_LIMIT : a);
 }
 
+/* The same transform in locals (GTE_RotTransPers below is the reference): the
+ * register file is written once at the end and FLAG once, so the console does
+ * not reload each value it has just stored (load-hit-store) along the way.
+ * CTR Unlimited's tracks run it on four times the retail vertices.
+ * BEHOST_GTECHECK=1 compares the two on every call. */
+internal int GTE_RotTransPersFast(int idx, int lm)
+{
+	const int vx = VX(idx), vy = VY(idx), vz = VZ(idx), sf = m_sf;
+	const int lo = lm ? 0 : -0x8000;
+	u32 flag = 0;
+	s64 m1 = (s64)((s64)C2_TRX << 12) + g_nativeGteTranslationFraction[0] + (C2_R11 * vx) + (C2_R12 * vy) + (C2_R13 * vz);
+	s64 m2 = (s64)((s64)C2_TRY << 12) + g_nativeGteTranslationFraction[1] + (C2_R21 * vx) + (C2_R22 * vy) + (C2_R23 * vz);
+	s64 m3 = (s64)((s64)C2_TRZ << 12) + g_nativeGteTranslationFraction[2] + (C2_R31 * vx) + (C2_R32 * vy) + (C2_R33 * vz);
+	int mac1, mac2, mac3, ir1, ir2, ir3, sz3, v12;
+	u32 h, q;
+	s64 a;
+
+	if (m1 > (s64)0x7ffffffffff) flag |= (1u << 31) | (1 << 30);
+	if (m1 < (s64)-0x8000000000) flag |= (1u << 31) | (1 << 27);
+	if (m2 > (s64)0x7ffffffffff) flag |= (1u << 31) | (1 << 29);
+	if (m2 < (s64)-0x8000000000) flag |= (1u << 31) | (1 << 26);
+	if (m3 > (s64)0x7ffffffffff) flag |= (1u << 31) | (1 << 28);
+	if (m3 < (s64)-0x8000000000) flag |= (1u << 31) | (1 << 25);
+	mac1 = (int)(sf ? (m1 >> 12) : m1);
+	mac2 = (int)(sf ? (m2 >> 12) : m2);
+	mac3 = (int)(sf ? (m3 >> 12) : m3);
+	ir1 = mac1 > 0x7fff ? 0x7fff : mac1 < lo ? lo : mac1;
+	if (ir1 != mac1) flag |= (1u << 31) | (1 << 24);
+	ir2 = mac2 > 0x7fff ? 0x7fff : mac2 < lo ? lo : mac2;
+	if (ir2 != mac2) flag |= (1u << 31) | (1 << 23);
+	v12 = (int)(m3 >> 12);
+	if (v12 < -0x8000 || v12 > 0x7fff) flag |= (1 << 22);
+	ir3 = mac3 > 0x7fff ? 0x7fff : mac3 < lo ? lo : mac3;
+	sz3 = v12 > 0xffff ? 0xffff : v12 < 0 ? 0 : v12;
+	if (sz3 != v12) flag |= (1u << 31) | (1 << 18);
+	q = gte_divide((u16)C2_H, (u16)sz3);
+	if (q == 0xffffffff)
+	{
+		flag |= (1u << 31) | (1 << 17);
+		h = 0x1ffff;
+	}
+	else
+	{
+		h = q > 0x1ffff ? 0x1ffff : q;
+	}
+	{
+		s64 sx, sy;
+		int gx, gy;
+		a = (s64)C2_OFX + ((s64)ir1 * (int)h);
+		if (a > 0x7fffffffLL) flag |= (1u << 31) | (1 << 16);
+		if (a < -0x80000000LL) flag |= (1u << 31) | (1 << 15);
+		sx = a >> 16;
+		a = (s64)C2_OFY + ((s64)ir2 * (int)h);
+		if (a > 0x7fffffffLL) flag |= (1u << 31) | (1 << 16);
+		if (a < -0x80000000LL) flag |= (1u << 31) | (1 << 15);
+		sy = a >> 16;
+		gx = sx > 0x3ff ? 0x3ff : sx < -0x400 ? -0x400 : (int)sx;
+		if (gx != sx) flag |= (1u << 31) | (1 << 14);
+		gy = sy > 0x3ff ? 0x3ff : sy < -0x400 ? -0x400 : (int)sy;
+		if (gy != sy) flag |= (1u << 31) | (1 << 13);
+		m_mac0 = a;
+		m_mac3 = m3;
+		C2_MAC1 = mac1;
+		C2_MAC2 = mac2;
+		C2_MAC3 = mac3;
+		C2_IR1 = ir1;
+		C2_IR2 = ir2;
+		C2_IR3 = ir3;
+		C2_SZ0 = C2_SZ1;
+		C2_SZ1 = C2_SZ2;
+		C2_SZ2 = C2_SZ3;
+		C2_SZ3 = sz3;
+		C2_SXY0 = C2_SXY1;
+		C2_SXY1 = C2_SXY2;
+		C2_SX2 = GTE_WideSxy(sx, gx);
+		C2_SY2 = GTE_WideSxy(sy, gy);
+		C2_FLAG |= flag;
+	}
+	return (int)h;
+}
+
 internal int GTE_RotTransPers(int idx, int lm)
 {
 	C2_MAC1 = A1(/*int44*/ (s64)((s64)C2_TRX << 12) + g_nativeGteTranslationFraction[0] + (C2_R11 * VX(idx)) + (C2_R12 * VY(idx)) + (C2_R13 * VZ(idx)));
@@ -352,6 +433,46 @@ internal int GTE_RotTransPers(int idx, int lm)
 	return h_over_sz3;
 }
 
+#ifdef CTR_BEHOST
+#include <stdlib.h>
+#include <string.h>
+void Platform_Log(const char *fmt, ...);
+internal int GTE_RotTransPersChecked(int idx, int lm)
+{
+	static int s_check = -1;
+	static unsigned s_calls, s_bad;
+	GTERegisters before, ref;
+	s64 refMac0, refMac3;
+	int hRef, h;
+	if (s_check < 0) s_check = getenv("BEHOST_GTECHECK") != NULL;
+	if (!s_check) return GTE_RotTransPersFast(idx, lm);
+	before = gteRegs;
+	hRef = GTE_RotTransPers(idx, lm);
+	ref = gteRegs;
+	refMac0 = m_mac0;
+	refMac3 = m_mac3;
+	gteRegs = before;
+	h = GTE_RotTransPersFast(idx, lm);
+	s_calls++;
+	if (h != hRef || memcmp(&ref, &gteRegs, sizeof(ref)) != 0 || refMac0 != m_mac0 || refMac3 != m_mac3)
+	{
+		if (s_bad++ < 20)
+			Platform_Log("[gtecheck] mismatch call %u: h %d/%d flag %08x/%08x sxy2 %08x/%08x sz3 %d/%d ir %d,%d,%d/%d,%d,%d mac0 %lld/%lld\n", s_calls, hRef, h, (unsigned)ref.CP2C.p[31].d,
+			             (unsigned)gteRegs.CP2C.p[31].d, (unsigned)ref.CP2D.p[14].d, (unsigned)gteRegs.CP2D.p[14].d, ref.CP2D.p[19].w.l, gteRegs.CP2D.p[19].w.l, ref.CP2D.p[9].sw.l,
+			             ref.CP2D.p[10].sw.l, ref.CP2D.p[11].sw.l, gteRegs.CP2D.p[9].sw.l, gteRegs.CP2D.p[10].sw.l, gteRegs.CP2D.p[11].sw.l, (long long)refMac0, (long long)m_mac0);
+		gteRegs = ref;
+		m_mac0 = refMac0;
+		m_mac3 = refMac3;
+		h = hRef;
+	}
+	if ((s_calls & 0xfffff) == 0)
+		Platform_Log("[gtecheck] %u calls, %u mismatches\n", s_calls, s_bad);
+	return h;
+}
+#else
+#define GTE_RotTransPersChecked GTE_RotTransPersFast
+#endif
+
 int GTE_operator(int op)
 {
 	int v;
@@ -368,7 +489,7 @@ int GTE_operator(int op)
 	{
 	case 0x00:
 	case 0x01:
-		h_over_sz3 = GTE_RotTransPers(0, lm);
+		h_over_sz3 = GTE_RotTransPersChecked(0, lm);
 
 		C2_MAC0 = (int)(F((s64)C2_DQB + ((s64)C2_DQA * h_over_sz3)));
 		C2_IR0 = Lm_H(m_mac0, 1);
@@ -690,7 +811,7 @@ int GTE_operator(int op)
 
 		for (v = 0; v < 3; v++)
 		{
-			h_over_sz3 = GTE_RotTransPers(v, lm);
+			h_over_sz3 = GTE_RotTransPersChecked(v, lm);
 		}
 
 		C2_MAC0 = (int)(F((s64)C2_DQB + ((s64)C2_DQA * h_over_sz3)));

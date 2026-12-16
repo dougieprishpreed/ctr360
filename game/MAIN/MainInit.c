@@ -588,7 +588,9 @@ void MainInit_FinalizeInit(struct GameTracker *gGT)
 
 	// copy InstDef to InstancePool
 	MainInit_TraceDemoInit(gGT, "lev-instances-enter");
+	CTRU_Crates_BeforeInstances(lev1);
 	INSTANCE_LevInitAll(lev1->ptrInstDefs, lev1->numInstances);
+	CTRU_Crates_AfterInstances(lev1);
 	MainInit_TraceDemoInit(gGT, "lev-instances-exit");
 
 	// Debug_ToggleNormalSpawn == normal spawn

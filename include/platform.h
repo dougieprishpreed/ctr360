@@ -48,6 +48,12 @@ void CTRU_OnLevelLoaded(struct Level *level);
 /* AI path index 0-2 generated for a CTR Unlimited track without its own (game/CTRU/CTRU_NavGen.c), or NULL. */
 struct NavHeader;
 struct NavHeader *CTRU_NavGen_Path(int index);
+/* Item boxes on the custom tracks (game/CTRU/CTRU_Crates.c): loading stage 7,
+ * around INSTANCE_LevInitAll, and the extra instance list the renderer draws. */
+void CTRU_Crates_OnLevelLoaded(struct Level *lev);
+void CTRU_Crates_BeforeInstances(struct Level *lev);
+void CTRU_Crates_AfterInstances(struct Level *lev);
+struct Instance **CTRU_Crates_VisList(void);
 /* CTR Unlimited's game-mode menu and modes (game/CTRU/CTRU_Modes.c). */
 struct GameTracker;
 void CTRU_ModesFrame(void);

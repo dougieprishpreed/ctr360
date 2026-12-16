@@ -306,6 +306,27 @@ internal int Lm_H(s64 value, int sf)
 	return value_12;
 }
 
+/* Native level geometry ([graphics] near_geometry): the screen position a
+ * vertex really projects to, as PGXP keeps it. The hardware pins SX/SY at
+ * -1024..1023, so a polygon reaching close beside the camera is drawn with a
+ * corner in the wrong place: stretched across the view, or turned over and
+ * dropped by the backface or off-screen tests (sky through the near track,
+ * gaps in overhead strips). FLAG still reports the saturation as hardware does.
+ * Kept within +-16383 so packed 16-bit screen maths cannot wrap. Set only while
+ * the level drawer runs (RenderAllLevelGeometry). */
+int g_nativeGteWideSxy;
+#define NATIVE_GTE_WIDE_SXY_LIMIT 16383
+unsigned g_nativeGteWideCalls, g_nativeGteWideClamped;
+internal int GTE_WideSxy(s64 a, int saturated)
+{
+#ifdef CTR_BEHOST
+	if (g_nativeGteWideSxy) { g_nativeGteWideCalls++; g_nativeGteWideClamped += a != saturated; }
+#endif
+	if (!g_nativeGteWideSxy)
+		return saturated;
+	return (int)(a > NATIVE_GTE_WIDE_SXY_LIMIT ? NATIVE_GTE_WIDE_SXY_LIMIT : a < -NATIVE_GTE_WIDE_SXY_LIMIT ? -NATIVE_GTE_WIDE_SXY_LIMIT : a);
+}
+
 internal int GTE_RotTransPers(int idx, int lm)
 {
 	C2_MAC1 = A1(/*int44*/ (s64)((s64)C2_TRX << 12) + g_nativeGteTranslationFraction[0] + (C2_R11 * VX(idx)) + (C2_R12 * VY(idx)) + (C2_R13 * VZ(idx)));
@@ -321,8 +342,12 @@ internal int GTE_RotTransPers(int idx, int lm)
 	int h_over_sz3 = Lm_E(gte_divide(C2_H, C2_SZ3));
 	C2_SXY0 = C2_SXY1;
 	C2_SXY1 = C2_SXY2;
-	C2_SX2 = Lm_G1(F((s64)C2_OFX + ((s64)C2_IR1 * h_over_sz3)) >> 16);
-	C2_SY2 = Lm_G2(F((s64)C2_OFY + ((s64)C2_IR2 * h_over_sz3)) >> 16);
+	{
+		s64 sx = F((s64)C2_OFX + ((s64)C2_IR1 * h_over_sz3)) >> 16;
+		s64 sy = F((s64)C2_OFY + ((s64)C2_IR2 * h_over_sz3)) >> 16;
+		C2_SX2 = GTE_WideSxy(sx, Lm_G1(sx));
+		C2_SY2 = GTE_WideSxy(sy, Lm_G2(sy));
+	}
 
 	return h_over_sz3;
 }

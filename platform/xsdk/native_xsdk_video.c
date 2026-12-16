@@ -553,10 +553,11 @@ static void XvCreatePasses(void)
 }
 extern int g_nativeCloseSeams;
 extern int g_nativePsxPolyLimit;
+extern int g_nativeNearGeometry;
 static void XvConfig(const char *section,const char *key,const char *value,void *context)
 {
     (void)context;
-    if(!strcmp(section,"debug")){if(!strcmp(key,"self_test"))xvSelfTest=value[0]=='1';return;}
+    if(!strcmp(section,"debug")){if(!strcmp(key,"self_test"))xvSelfTest=value[0]=='1';if(!strcmp(key,"stage_time"))g_xsdkStageTime=value[0]=='1';return;}
     if(strcmp(section,"graphics"))return;
     // interpolation = 2 keeps menus, the hub, cutscenes and results at 30 FPS.
     if(!strcmp(key,"interpolation") && !strcmp(value,"2")){g_nativeHDEnableInterpolation=2;return;}
@@ -568,6 +569,7 @@ static void XvConfig(const char *section,const char *key,const char *value,void 
     if(!strcmp(key,"widescreen"))g_nativeHDWidescreen=enabled;
     if(!strcmp(key,"close_seams"))g_nativeCloseSeams=enabled;
     if(!strcmp(key,"psx_poly_limit"))g_nativePsxPolyLimit=enabled;
+    if(!strcmp(key,"near_geometry"))g_nativeNearGeometry=enabled;
     if(!strcmp(key,"steady"))xvSteady=enabled;
 }
 int NativeRenderer_InitialiseRender(char *name,int width,int height,int fullscreen)
@@ -576,8 +578,8 @@ int NativeRenderer_InitialiseRender(char *name,int width,int height,int fullscre
     NativeConfig_Read("game:/ctr360.ini",XvConfig,NULL);
     VIDEO_MODE video={0};VdQueryVideoMode(&video);
     NativeHD_WidenSplitScreenHud();
-    Platform_Log("[graphics] interpolation=%d steady=%d texture_filter=%d edge_aa=%d widescreen=%d close_seams=%d psx_poly_limit=%d output=%ux%u%s self_test=%d screenshot=%d\n",
-        g_nativeHDEnableInterpolation,xvSteady,g_cfg_bilinearFiltering,xvEdgeAA,g_nativeHDWidescreen,g_nativeCloseSeams,g_nativePsxPolyLimit,
+    Platform_Log("[graphics] interpolation=%d steady=%d texture_filter=%d edge_aa=%d widescreen=%d close_seams=%d psx_poly_limit=%d near_geometry=%d output=%ux%u%s self_test=%d screenshot=%d\n",
+        g_nativeHDEnableInterpolation,xvSteady,g_cfg_bilinearFiltering,xvEdgeAA,g_nativeHDWidescreen,g_nativeCloseSeams,g_nativePsxPolyLimit,g_nativeNearGeometry,
         (unsigned)video.display_width,(unsigned)video.display_height,video.is_widescreen?" widescreen":"",xvSelfTest,xvScreenshots);
     const char *instanceExtensions[]={VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_DISPLAY_EXTENSION_NAME};
     const char *deviceExtensions[]={VK_KHR_SWAPCHAIN_EXTENSION_NAME};
@@ -825,7 +827,7 @@ int NativeRenderer_PSXTexelKind(const GrVertex *vertices,int count,TexFormat tex
     if(XvGpuWrote(cx,cx+entries-1,cy,cy) || (!whole && XvGpuWrote(px+(rect[0]>>shift),px+(rect[2]>>shift),py+rect[1],py+rect[3])))return 0;
     if(!hit){
         unsigned kind=whole?NativeTexel_PaletteKind(xv.pixels,clut,texFormat):
-            NativeTexel_RectKind(xv.pixels,page,clut,texFormat,rect[0],rect[1],rect[2],rect[3]);
+            NativeTexel_RectKindFast(xv.pixels,xvPalette.generation,page,clut,texFormat,rect[0],rect[1],rect[2],rect[3]);
         xvTexelCache[slot].generation=xvPalette.generation;xvTexelCache[slot].key[0]=key0;xvTexelCache[slot].key[1]=key1;
         xvTexelCache[slot].kind=(unsigned char)NativeTexel_Classify(kind);
     }

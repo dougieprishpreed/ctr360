@@ -33,6 +33,7 @@ typedef s16 VERTTYPE;
 typedef struct { s16 x, y, page, clut; u8 u, v, bright, dither; u8 r, g, b, a; s8 tcx, tcy, _p0, _p1; } GrVertex;
 static int s_nativeUIPass;
 static struct { int dfe; } activeDrawEnv = {1};
+const u8 *g_nativeLevelPrimStart, *g_nativeLevelPrimEnd; /* native_gpu.c defines them before the close_seams block */
 CODE
 static VERTTYPE prims[64];
 /* A polygon from integer corners, grown as the level drawer's would be. */

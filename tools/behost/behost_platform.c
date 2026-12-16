@@ -16,6 +16,8 @@
  * draw of those frames to BEHOST_DUMPFILE). Input comes from the console's
  * own pad script, game:\assets\ctr360_pad_script.txt. */
 #include <stdarg.h>
+#include <time.h>
+#include <string.h>
 #include <signal.h>
 #include <execinfo.h>
 #include <ucontext.h>
@@ -238,7 +240,90 @@ static void Bh_RaceReport(void)
 		}
 	}
 }
-void Platform_WatchStage(const char *stage) { Bh_WatchList(stage); Bh_WatchQuadBlock(stage, NULL); Bh_RaceReport(); s_bhStage = stage; }
+/* BEHOST_SAMPLE=<file>: SIGPROF samples of the program counter (1 ms of CPU)
+ * from frame BEHOST_SAMPLE_FROM (default 2400) to the end, written as offsets
+ * from the image base for addr2line -f -i -e ctr360-le. */
+#include <sys/time.h>
+static unsigned long *s_bhSamples;
+static unsigned s_bhSampleCount;
+#define BH_SAMPLE_MAX (1u << 21)
+static void Bh_SampleSignal(int sig, siginfo_t *info, void *context)
+{
+	ucontext_t *uc = (ucontext_t *)context;
+	(void)sig; (void)info;
+	if (s_bhSampleCount < BH_SAMPLE_MAX)
+		s_bhSamples[s_bhSampleCount++] = 
+#if defined(__i386__)
+			(unsigned long)uc->uc_mcontext.gregs[14]; /* REG_EIP */
+#elif defined(__x86_64__)
+			(unsigned long)uc->uc_mcontext.gregs[16]; /* REG_RIP */
+#else
+			0;
+#endif
+}
+static void Bh_SampleWrite(void)
+{
+	FILE *f;
+	unsigned i;
+	unsigned long base = 0;
+	if (!s_bhSamples || !(f = fopen(getenv("BEHOST_SAMPLE"), "w"))) return;
+	for (i = 0; i < s_bhSampleCount; i++) fprintf(f, "%lx\n", s_bhSamples[i] - base);
+	fclose(f);
+}
+static void Bh_SampleFrame(void)
+{
+	static int frames, from = -1;
+	struct sigaction sa;
+	struct itimerval t;
+	if (from < 0) from = getenv("BEHOST_SAMPLE") ? (getenv("BEHOST_SAMPLE_FROM") ? atoi(getenv("BEHOST_SAMPLE_FROM")) : 2400) : 0;
+	if (!from || ++frames != from) return;
+	s_bhSamples = (unsigned long *)malloc(BH_SAMPLE_MAX * sizeof(unsigned long));
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = Bh_SampleSignal;
+	sa.sa_flags = SA_SIGINFO | SA_RESTART;
+	sigaction(SIGPROF, &sa, NULL);
+	t.it_interval.tv_sec = 0; t.it_interval.tv_usec = 1000; t.it_value = t.it_interval;
+	setitimer(ITIMER_PROF, &t, NULL);
+	atexit(Bh_SampleWrite);
+}
+
+/* BEHOST_STAGETIME=1: host time from each stage marker to the next, per
+ * rendered frame, every 600 frames (CPU share by phase; x86, not Xenon). */
+static void Bh_StageTime(const char *stage)
+{
+	static int on = -1;
+	static const char *names[96];
+	static double total[96];
+	static double last;
+	static const char *prev;
+	static unsigned frames;
+	struct timespec ts;
+	double now;
+	int i;
+	if (on < 0) on = getenv("BEHOST_STAGETIME") != NULL;
+	if (!on) return;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	now = ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+	if (prev)
+	{
+		for (i = 0; i < 96 && names[i] && names[i] != prev; i++) {}
+		if (i < 96) { names[i] = prev; total[i] += now - last; }
+	}
+	prev = stage; last = now;
+	if (strcmp(stage, "render-frame") != 0 || ++frames < 600) return;
+	{
+		double sum = 0;
+		for (i = 0; i < 96 && names[i]; i++) sum += total[i];
+		Platform_Log("[stagetime] level %d ms/frame %.3f:", (int)sdata->gGT->levelID, sum / frames);
+		for (i = 0; i < 96 && names[i]; i++)
+			if (total[i] / frames >= 0.02) Platform_Log(" %s=%.3f", names[i], total[i] / frames);
+		Platform_Log("\n");
+		memset(total, 0, sizeof(total));
+		frames = 0;
+	}
+}
+
+void Platform_WatchStage(const char *stage) { if (!strcmp(stage, "render-frame")) Bh_SampleFrame(); Bh_StageTime(stage); Bh_WatchList(stage); Bh_WatchQuadBlock(stage, NULL); Bh_RaceReport(); s_bhStage = stage; }
 void Platform_WatchTick(const void *tick) { Bh_WatchQuadBlock(NULL, tick); }
 void Platform_WatchBeat(void) {}
 
@@ -324,6 +409,7 @@ void Platform_FixLoadedFile(int entry, void *bytes, int length) { (void)entry; (
 
 /* ---------------------------------------------------------------- renderer */
 static u16 s_bhVram[VRAM_WIDTH * VRAM_HEIGHT];
+static unsigned s_bhVramGeneration = 1; /* bumped by every VRAM write (texel-kind cell maps) */
 int g_windowWidth = 1280, g_windowHeight = 720;
 int g_dbg_wireframeMode = 0, g_dbg_texturelessMode = 0, g_cfg_bilinearFiltering = 1;
 extern int g_nativeCloseSeams;
@@ -399,7 +485,7 @@ void NativeRenderer_CopyVRAM(u16 *src, int x, int y, int w, int h, int dst_x, in
 	if (fromVRAM && dst_y > y && dst_y < y + h) { firstRow = h - 1; endRow = -1; rowStep = -1; }
 	for (row = firstRow; row != endRow; row += rowStep)
 		memmove(s_bhVram + (dst_y + row) * VRAM_WIDTH + dst_x, src + (y + row) * stride + x, w * sizeof(u16));
-	s_bhVramDirty = 1;
+	s_bhVramDirty = 1; s_bhVramGeneration++;
 	if (Bh_Dumping() && !fromVRAM)
 	{
 		BehostHash rect;
@@ -423,7 +509,7 @@ void NativeRenderer_ReadVRAM(u16 *dst, int x, int y, int w, int h)
 void NativeRenderer_UpdateVRAM(void) {}
 int NativeRenderer_GetVRAMStateSize(void) { return sizeof(s_bhVram); }
 int NativeRenderer_CaptureVRAMState(void *dst, int size) { if (!dst || size < (int)sizeof(s_bhVram)) return 0; memcpy(dst, s_bhVram, sizeof(s_bhVram)); return 1; }
-int NativeRenderer_RestoreVRAMState(const void *src, int size) { if (!src || size < (int)sizeof(s_bhVram)) return 0; memcpy(s_bhVram, src, sizeof(s_bhVram)); s_bhVramDirty = 1; return 1; }
+int NativeRenderer_RestoreVRAMState(const void *src, int size) { if (!src || size < (int)sizeof(s_bhVram)) return 0; memcpy(s_bhVram, src, sizeof(s_bhVram)); s_bhVramDirty = 1; s_bhVramGeneration++; return 1; }
 TextureID NativeRenderer_GetVRAMTexture(void) { return 1; }
 TextureID NativeRenderer_GetWhiteTexture(void) { return 2; }
 void NativeRenderer_SetBlendMode(BlendMode m) { BH_CALL("blend", (int)m); }
@@ -448,13 +534,28 @@ void NativeRenderer_SetPSXTextureSemiTransPass(int pass) { BH_CALL("stpass", pas
  * draws into VRAM). */
 int NativeRenderer_PSXTexelKind(const GrVertex *vertices, int count, TexFormat texFormat)
 {
+	static int exactEnv = -1, checkEnv = -1;
 	unsigned page, clut, rect[4], kind;
+	int whole;
 	if (texFormat > TF_8_BIT || count <= 0) return 0;
 	if (!NativeTexel_PrimitiveRect(vertices, count, &page, &clut, rect)) return 0;
-	if ((rect[2] - rect[0] + 1) * (rect[3] - rect[1] + 1) > NATIVE_TEXEL_RECT_MAX)
+	if (exactEnv < 0) { exactEnv = getenv("BEHOST_EXACT_TEXELS") != NULL; checkEnv = getenv("BEHOST_TEXEL_CHECK") != NULL; }
+	whole = (rect[2] - rect[0] + 1) * (rect[3] - rect[1] + 1) > NATIVE_TEXEL_RECT_MAX;
+	if (whole)
 		kind = NativeTexel_PaletteKind(s_bhVram, clut, texFormat);
-	else
+	else if (exactEnv)
 		kind = NativeTexel_RectKind(s_bhVram, page, clut, texFormat, rect[0], rect[1], rect[2], rect[3]);
+	else
+		kind = NativeTexel_RectKindFast(s_bhVram, s_bhVramGeneration, page, clut, texFormat, rect[0], rect[1], rect[2], rect[3]);
+	if (checkEnv && !whole)
+	{
+		/* BEHOST_TEXEL_CHECK: fast vs exact draw the same passes (no visible texel = either). */
+		static unsigned checks, differ;
+		unsigned exact = NativeTexel_RectKind(s_bhVram, page, clut, texFormat, rect[0], rect[1], rect[2], rect[3]);
+		if (exact != 0 && NativeTexel_Classify(exact) != NativeTexel_Classify(kind)) differ++;
+		if (++checks % 200000 == 0)
+			Platform_Log("[texelcheck] %u checks, %u differ, cell scans %u, exact scans %u\n", checks, differ, g_nativeTexelCellScans, g_nativeTexelExactScans);
+	}
 	s_bhKindCount[kind]++; s_bhKindVerts[kind] += (unsigned)count;
 	return NativeTexel_Classify(kind);
 }
@@ -473,7 +574,7 @@ static void Bh_CovTriangle(const GrVertex *a)
 	int x0 = a[0].x, y0 = a[0].y, x1 = a[1].x, y1 = a[1].y, x2 = a[2].x, y2 = a[2].y;
 	int minx = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2), maxx = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
 	int miny = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2), maxy = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
-	long area = (long)(x1 - x0) * (y2 - y0) - (long)(x2 - x0) * (y1 - y0);
+	long long area = (long long)(x1 - x0) * (y2 - y0) - (long long)(x2 - x0) * (y1 - y0);
 	int x, y;
 	if (area == 0) return;
 	if (minx < 0) minx = 0;
@@ -484,13 +585,22 @@ static void Bh_CovTriangle(const GrVertex *a)
 		for (x = minx; x <= maxx; x++)
 		{
 			/* pixel centres, both windings; edges count as covered */
-			long px = 2 * x + 1, py = 2 * y + 1;
-			long e0 = (long)(2 * x1 - 2 * x0) * (py - 2 * y0) - (long)(2 * y1 - 2 * y0) * (px - 2 * x0);
-			long e1 = (long)(2 * x2 - 2 * x1) * (py - 2 * y1) - (long)(2 * y2 - 2 * y1) * (px - 2 * x1);
-			long e2 = (long)(2 * x0 - 2 * x2) * (py - 2 * y2) - (long)(2 * y0 - 2 * y2) * (px - 2 * x2);
+			long long px = 2 * x + 1, py = 2 * y + 1;
+			long long e0 = (long long)(2 * x1 - 2 * x0) * (py - 2 * y0) - (long long)(2 * y1 - 2 * y0) * (px - 2 * x0);
+			long long e1 = (long long)(2 * x2 - 2 * x1) * (py - 2 * y1) - (long long)(2 * y2 - 2 * y1) * (px - 2 * x1);
+			long long e2 = (long long)(2 * x0 - 2 * x2) * (py - 2 * y2) - (long long)(2 * y0 - 2 * y2) * (px - 2 * x2);
 			if ((e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0))
 				s_bhCov[y][x] = 1;
 		}
+}
+/* BEHOST_PROBE (226_00 DrawLevelOvr1P_Probe): this frame's notes on faces
+ * over the probe pixel, printed when nothing covered it. */
+static char s_bhProbeLines[48][400];
+static int s_bhProbeCount, s_bhProbePrinted;
+void Bh_ProbeNote(const char *line)
+{
+	if (s_bhProbeCount < 48)
+		snprintf(s_bhProbeLines[s_bhProbeCount++], sizeof(s_bhProbeLines[0]), "%s", line);
 }
 static void Bh_CovFrameEnd(void)
 {
@@ -524,6 +634,19 @@ static void Bh_CovFrameEnd(void)
 	r = holes[0] < holes[1] ? 0 : 1;
 	best = holes[r];
 	base = r * 256;
+	{
+		static int px = -2, py;
+		if (px == -2) { px = -1; if (getenv("BEHOST_PROBE")) sscanf(getenv("BEHOST_PROBE"), "%d,%d", &px, &py); }
+		if (px >= 0 && !s_bhCov[base + py][px] && best < 512 * 216 / 4 && s_bhProbePrinted < 6)
+		{
+			int i;
+			s_bhProbePrinted++;
+			Platform_Log("[probe] frame %d pixel %d,%d uncovered; %d notes\n", s_bhFrame, px, py, s_bhProbeCount);
+			for (i = 0; i < s_bhProbeCount; i++)
+				fprintf(s_bhLog ? s_bhLog : stderr, "[probe]   %s\n", s_bhProbeLines[i]); /* past the trace filter */
+		}
+		s_bhProbeCount = 0;
+	}
 	/* only race frames with a drawn view (a mostly empty buffer is a load or fade) */
 	if (sdata && sdata->gGT && sdata->gGT->levelID < 25 && best < 512 * 216 / 4)
 	{
@@ -531,7 +654,7 @@ static void Bh_CovFrameEnd(void)
 		s_bhCovSum += best;
 		if (best >= 16) s_bhCovHoleFrames++;
 		if (best > s_bhCovMax) s_bhCovMax = best;
-		if (best >= 64 && s_bhCovSaved < 12 && (s_bhFrame % 20) == 0)
+		if (best >= 64 && s_bhCovSaved < 12 && (s_bhFrame % (getenv("BEHOST_COVEVERY") ? atoi(getenv("BEHOST_COVEVERY")) : 20)) == 0)
 		{
 			char path[512];
 			FILE *f;
@@ -814,7 +937,7 @@ static void Bh_EndFrame(void)
 	s_bhCalls = 0;
 	if (s_bhFrameLimit > 0 && s_bhFrame >= s_bhFrameLimit)
 	{
-		Platform_Log("[behost] frame limit %d reached\n", s_bhFrameLimit);
+		Platform_Log("[behost] frame limit %d reached\n", s_bhFrameLimit); Bh_SampleWrite();
 		Platform_LogFlush();
 		if (s_bhDump) fclose(s_bhDump);
 		exit(0);

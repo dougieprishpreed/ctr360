@@ -467,7 +467,9 @@ void NativeHD_RenderIntermediate(struct GameTracker *gGT)
         RenderAllHeatParticles(gGT);
         NativeHD_DrawFades(gGT);
         g_nativeLevelPrimStart = (const u8 *)gGT->backBuffer->primMem.cursor;
+        Platform_WatchStage("midpoint-geometry");
         RenderAllLevelGeometry(gGT, level, level->ptr_mesh_info);
+        Platform_WatchStage("midpoint-geometry-exit");
         g_nativeLevelPrimEnd = (const u8 *)gGT->backBuffer->primMem.cursor;
         if ((gGT->gameMode1 & (GAME_CUTSCENE | ADVENTURE_ARENA | MAIN_MENU)) == 0) NativeHD_DrawCountdown(gGT);
         if ((gGT->renderFlags & RENDER_FLAG_CLEAR_BACK_BUFFER) != 0) CAM_ClearScreen(gGT);
@@ -475,6 +477,7 @@ void NativeHD_RenderIntermediate(struct GameTracker *gGT)
         PutDrawEnv(&gGT->backBuffer->drawEnv);
         PutDispEnv(&gGT->db[1 - gGT->swapchainIndex].dispEnv);
         CTRU_MirrorOT(gGT);
+        Platform_WatchStage("midpoint-drawotag");
         DrawOTag(&gGT->pushBuffer[0].ptrOT[0x3ff]);
         NativeGpu_ReplayHUD();
         if (rootChain != ot[0])

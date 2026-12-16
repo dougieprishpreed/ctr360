@@ -153,6 +153,8 @@ void MainFrame_ResetDB(struct GameTracker *gGT)
 			Platform_Log("[prim] level %d peak %u of %u bytes, frames at the guard %u\n", (int)sdata->gGT->levelID, s_peak, db->primMem.capacityBytes, s_overGuard);
 			Platform_Log("[near] level %d per frame: faces with a near corner %u, dropped all-half-near %u, dropped window %u, dropped buffer full %u, records %u, clipped polygons %u\n", (int)sdata->gGT->levelID,
 			             g_bhNearStats[3] / 600, g_bhNearStats[0] / 600, g_bhNearStats[1] / 600, g_bhNearStats[2] / 600, g_bhNearStats[4] / 600, g_bhNearStats[5] / 600);
+			{ extern unsigned g_nativeGteWideCalls, g_nativeGteWideClamped; Platform_Log("[widesxy] level %d per frame: projections %u, past the screen limit %u\n", (int)sdata->gGT->levelID, g_nativeGteWideCalls / 600, g_nativeGteWideClamped / 600); g_nativeGteWideCalls = g_nativeGteWideClamped = 0; }
+			{ extern unsigned g_drawLevelNativeClipStats[3]; Platform_Log("[nearclip] level %d per frame: native clip records %u, nothing to draw %u; triangles in 600 frames %u\n", (int)sdata->gGT->levelID, g_drawLevelNativeClipStats[0] / 600, g_drawLevelNativeClipStats[2] / 600, g_drawLevelNativeClipStats[1]); memset(g_drawLevelNativeClipStats, 0, sizeof(g_drawLevelNativeClipStats)); }
 			memset(g_bhNearStats, 0, sizeof(g_bhNearStats));
 			s_peak = s_frames = s_overGuard = 0;
 		}

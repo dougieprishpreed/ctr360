@@ -971,8 +971,71 @@ static struct DrawLevelOvr1PScratchVertex *DrawLevelOvr1P_GetScratchVertices(voi
  * [2] clip buffer full, [3] faces with a corner nearer than the near depth. */
 unsigned g_bhNearStats[6];
 #define BH_NEAR_COUNT(i) (g_bhNearStats[i]++)
+/* BEHOST_PROBE=x,y: faces a test drops (or nclip tests) whose projected
+ * shape covers screen pixel x,y; printed for frames where nothing covers it. */
+#include <stdio.h>
+#include <stdlib.h>
+void Bh_ProbeNote(const char *line);
+static int s_bhProbeX = -2, s_bhProbeY;
+static void DrawLevelOvr1P_Probe(const struct DrawLevelOvr1PScratchVertex *p, const int *idx, int count, const char *why, int value)
+{
+	char line[400];
+	int n, hit = 0, minx = 99999, maxx = -99999, miny = 99999, maxy = -99999;
+	if (s_bhProbeX == -2)
+	{
+		const char *e = getenv("BEHOST_PROBE");
+		s_bhProbeX = -1;
+		if (e) sscanf(e, "%d,%d", &s_bhProbeX, &s_bhProbeY);
+	}
+	if (s_bhProbeX < 0)
+		return;
+	for (int t = 0; t + 2 < count + (count == 4 ? 0 : 0) && t < count - 2 && !hit; t++)
+	{
+		long e[3];
+		for (int i = 0; i < 3; i++)
+		{
+			const struct DrawLevelOvr1PScratchVertex *a = &p[idx[t + i]], *c = &p[idx[t + (i + 1) % 3]];
+			e[i] = (long)(2 * c->posScreen[0] - 2 * a->posScreen[0]) * (2 * s_bhProbeY + 1 - 2 * a->posScreen[1]) -
+			       (long)(2 * c->posScreen[1] - 2 * a->posScreen[1]) * (2 * s_bhProbeX + 1 - 2 * a->posScreen[0]);
+		}
+		hit = (e[0] >= 0 && e[1] >= 0 && e[2] >= 0) || (e[0] <= 0 && e[1] <= 0 && e[2] <= 0);
+	}
+	for (int i = 0; i < count; i++)
+	{
+		const struct DrawLevelOvr1PScratchVertex *a = &p[idx[i]];
+		if (a->posScreen[0] < minx) minx = a->posScreen[0];
+		if (a->posScreen[0] > maxx) maxx = a->posScreen[0];
+		if (a->posScreen[1] < miny) miny = a->posScreen[1];
+		if (a->posScreen[1] > maxy) maxy = a->posScreen[1];
+	}
+	if (!hit && !(minx - 8 <= s_bhProbeX && s_bhProbeX <= maxx + 8 && miny - 8 <= s_bhProbeY && s_bhProbeY <= maxy + 8))
+		return;
+	n = snprintf(line, sizeof(line), "%s%s %d:", why, hit ? "" : "(bbox)", value);
+	for (int i = 0; i < count && n < (int)sizeof(line) - 60; i++)
+	{
+		const struct DrawLevelOvr1PScratchVertex *a = &p[idx[i]];
+		n += snprintf(line + n, sizeof(line) - n, " [%d %d %d s%d,%d z%u n%u h%u]", a->pos[0], a->pos[1], a->pos[2], a->posScreen[0], a->posScreen[1], a->depth, a->clipNear, a->clipHalfNear);
+	}
+	Bh_ProbeNote(line);
+}
+#define BH_PROBE(p, idx, count, why, value) DrawLevelOvr1P_Probe(p, idx, count, why, value)
 #else
 #define BH_NEAR_COUNT(i) ((void)0)
+#define BH_PROBE(p, idx, count, why, value) ((void)0)
+#endif
+
+#ifdef CTR_NATIVE
+/* [graphics] near_geometry (MainFrame_RenderFrame.c): a face crossing the near
+ * plane with no corner within the clip-record window (+-256/384/256 of the
+ * camera) is dropped by the original renderer, which leaves a hole in the
+ * track right in front of the camera (left edge on Crash Cove; large on CTR
+ * Unlimited's big custom faces). Those records are tagged here and clipped by
+ * DrawLevelOvr1P_NativeClipRecord instead of the original clipper. */
+extern int g_nativeNearGeometry;
+extern int g_nativeGteTranslationFraction[3];
+#define DRAW_LEVEL_OVR1P_NATIVE_CLIP_BIT 0x2u
+static int sDrawLevelOvr1P_NativeClipNext;
+unsigned g_drawLevelNativeClipStats[3]; /* records, triangles drawn, records with nothing to draw */
 #endif
 static s32 DrawLevelOvr1P_GetDepthClipThreshold(void)
 {
@@ -987,6 +1050,17 @@ static u8 *DrawLevelOvr1P_GetClipRecordCursor(void)
 static void DrawLevelOvr1P_SetClipRecordCursor(u8 *cursor)
 {
 	DrawLevelOvr1P_Scratch()->entry.clip.clipCursorPtr32 = (u32)(u32)cursor;
+}
+
+static void DrawLevelOvr1P_FinishClipRecord(u8 *cursor, u32 recordSize)
+{
+#ifdef CTR_NATIVE
+	if (sDrawLevelOvr1P_NativeClipNext)
+		((struct DrawLevelOvr1PClipRecord *)cursor)->header |= DRAW_LEVEL_OVR1P_NATIVE_CLIP_BIT;
+	sDrawLevelOvr1P_NativeClipNext = 0;
+#endif
+	BH_NEAR_COUNT(4);
+	DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
 }
 
 static u8 *DrawLevelOvr1P_GetClipRecordStart(void)
@@ -1416,6 +1490,7 @@ static int DrawLevelOvr1P_NclipProjected(const struct DrawLevelOvr1PScratchVerte
 	gte_nclip();
 	gte_stopz(&nclip);
 
+	BH_PROBE(projected, indices, 3, "nclip", nclip);
 	return nclip;
 }
 
@@ -1441,7 +1516,12 @@ static int DrawLevelOvr1P_IsProjectedPolyOffscreenPacked(const struct DrawLevelO
 	// NOTE(aalhendi): Retail uses packed SXY sign bits to reject polys that are
 	// wholly left/right/top/bottom of the pushbuffer rectangle.
 	u32 packedReject = ~packedSubOr | packedAnd;
-	return ((s32)packedReject < 0) || ((s32)(packedReject << 16) < 0);
+	if (((s32)packedReject < 0) || ((s32)(packedReject << 16) < 0))
+	{
+		BH_PROBE(projected, indices, count, "offscreen", 0);
+		return 1;
+	}
+	return 0;
 }
 
 static int DrawLevelOvr1P_IsProjectedFaceOffscreen(struct PushBuffer *pb, const struct DrawLevelOvr1PScratchVertex *projected, const int *indices)
@@ -1462,7 +1542,10 @@ static int DrawLevelOvr1P_IsProjectedFaceFullyNear(const struct DrawLevelOvr1PSc
 {
 	int fullyNear = projected[indices[0]].clipHalfNear && projected[indices[1]].clipHalfNear && projected[indices[2]].clipHalfNear && projected[indices[3]].clipHalfNear;
 	if (fullyNear)
+	{
 		BH_NEAR_COUNT(0);
+		BH_PROBE(projected, indices, 4, "fullnear", 0);
+	}
 	return fullyNear;
 }
 
@@ -2270,6 +2353,7 @@ static int DrawLevelOvr1P_AreProjectedVerticesHalfNear(const struct DrawLevelOvr
 	}
 
 	BH_NEAR_COUNT(0);
+	BH_PROBE(projected, indices, count, "halfnear", 0);
 	return 1;
 }
 
@@ -2438,6 +2522,9 @@ static int DrawLevelOvr1P_SourceInsideClipRecordWindow(const struct DrawLevelOvr
 
 static int DrawLevelOvr1P_ShouldWriteRenderedClippedRecord(const struct DrawLevelOvr1PScratchVertex *projected, const int *indices, int count)
 {
+#ifdef CTR_NATIVE
+	sDrawLevelOvr1P_NativeClipNext = 0;
+#endif
 	for (s32 vertexIndex = 0; vertexIndex < count; vertexIndex++)
 	{
 		if (DrawLevelOvr1P_SourceInsideClipRecordWindow(&projected[indices[vertexIndex]]))
@@ -2447,6 +2534,21 @@ static int DrawLevelOvr1P_ShouldWriteRenderedClippedRecord(const struct DrawLeve
 	}
 
 	BH_NEAR_COUNT(1);
+	BH_PROBE(projected, indices, count, "window", 0);
+#ifdef CTR_NATIVE
+	/* A corner in front of the near plane: part of the face shows. */
+	if (g_nativeNearGeometry)
+	{
+		for (s32 vertexIndex = 0; vertexIndex < count; vertexIndex++)
+		{
+			if (!DrawLevelOvr1P_IsClipByteSet(projected[indices[vertexIndex]].clipNear))
+			{
+				sDrawLevelOvr1P_NativeClipNext = 1;
+				return 1;
+			}
+		}
+	}
+#endif
 	return 0;
 }
 
@@ -2522,7 +2624,7 @@ static int DrawLevelOvr1P_WriteRenderedClippedRecordAtOt(struct PushBuffer *pb, 
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	DrawLevelOvr1P_FinishClipRecord(cursor, recordSize);
 	return 1;
 }
 
@@ -2562,7 +2664,7 @@ static int DrawLevelOvr1P_WriteWaterRenderedClippedRecordAtOt(struct PushBuffer 
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	DrawLevelOvr1P_FinishClipRecord(cursor, recordSize);
 	return 1;
 }
 
@@ -2600,7 +2702,7 @@ static int Ovr226_800a34d4_WriteWaterRenderedClippedRecordAtOtEntry(struct PushB
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	DrawLevelOvr1P_FinishClipRecord(cursor, recordSize);
 	return 1;
 }
 
@@ -3318,6 +3420,160 @@ static void DrawLevelOvr1P_SetListHandlersSeedRenderedCursor(int enabled)
 	sDrawLevelOvr1P_ListHandlersSeedRenderedCursor = enabled;
 }
 
+#ifdef CTR_NATIVE
+/* Clips a tagged record (DRAW_LEVEL_OVR1P_NATIVE_CLIP_BIT) against the same
+ * near plane as the original clipper (view z = distanceToScreen / 2 + 1), in
+ * 64-bit view space, and draws what is in front as textured triangles at the
+ * record's depth slot with the record's winding rule. */
+static int DrawLevelOvr1P_NativeClipRecord(struct PushBuffer *pb, struct PrimMem *primMem, const struct DrawLevelOvr1PClipRecord *record, int count)
+{
+	static const int perimeter[2][4] = {{0, 1, 2, 0}, {0, 1, 3, 2}};
+	const int *order = perimeter[count == 4];
+	s64 x[4], y[4], z[4], ox[6], oy[6], oz[6];
+	int u[4], v[4], c[4][3], ou[6], ov[6], oc[6][3], sx[6], sy[6];
+	s32 m[3][3], t[3];
+	int n = 0, w = (s16)pb->rect.w, h = (s16)pb->rect.h, k, r;
+	s64 h16 = (s64)(u32)pb->distanceToScreen_PREV << 16;
+	s64 zc = ((s64)((((u32)pb->distanceToScreen_PREV) >> 1) + 1)) << 12;
+	s64 area = 0;
+	int left = 1, right = 1, top = 1, bottom = 1;
+
+	g_drawLevelNativeClipStats[0]++;
+	for (r = 0; r < 3; r++)
+	{
+		for (k = 0; k < 3; k++)
+			m[r][k] = (s16)CTR_ReadU16LE(&pb->matrix_ViewProj.m[r][k]);
+		t[r] = (s32)CTR_ReadU32LE(&pb->matrix_ViewProj.t[r]);
+	}
+	for (k = 0; k < count; k++)
+	{
+		const struct DrawLevelOvr1PClipRecordVertex *src = &record->vertex[order[k]];
+		const u8 *uv = (const u8 *)&src->flags;
+		s64 p[3];
+		for (r = 0; r < 3; r++)
+			p[r] = ((s64)t[r] << 12) + g_nativeGteTranslationFraction[r] + (s64)m[r][0] * src->pos[0] + (s64)m[r][1] * src->pos[1] + (s64)m[r][2] * src->pos[2];
+		x[k] = p[0], y[k] = p[1], z[k] = p[2];
+		u[k] = uv[0], v[k] = uv[1];
+		for (r = 0; r < 3; r++)
+			c[k][r] = src->color_hi[r];
+	}
+	for (k = 0; k < count; k++)
+	{
+		int a = k, bIdx = (k + 1 == count) ? 0 : k + 1;
+		int aIn = z[a] >= zc, bIn = z[bIdx] >= zc;
+		if (aIn)
+		{
+			ox[n] = x[a], oy[n] = y[a], oz[n] = z[a], ou[n] = u[a], ov[n] = v[a];
+			for (r = 0; r < 3; r++) oc[n][r] = c[a][r];
+			n++;
+		}
+		if (aIn != bIn)
+		{
+			s64 num = zc - z[a], den = z[bIdx] - z[a];
+			ox[n] = x[a] + (x[bIdx] - x[a]) * num / den;
+			oy[n] = y[a] + (y[bIdx] - y[a]) * num / den;
+			oz[n] = zc;
+			ou[n] = u[a] + (int)(((s64)(u[bIdx] - u[a]) * num + den / 2) / den);
+			ov[n] = v[a] + (int)(((s64)(v[bIdx] - v[a]) * num + den / 2) / den);
+			for (r = 0; r < 3; r++) oc[n][r] = c[a][r] + (int)(((s64)(c[bIdx][r] - c[a][r]) * num + den / 2) / den);
+			n++;
+		}
+	}
+	if (n < 3)
+	{
+#ifdef CTR_BEHOST
+		static int s_few;
+		if (getenv("BEHOST_NCDUMP") && s_few < 12)
+		{
+			s_few++;
+			Platform_Log("[ncdump] behind: count %d zc %d z %lld %lld %lld %lld pos %d %d %d t %d %d %d\n", count, (int)(zc >> 12), (long long)(z[0] >> 12), (long long)(z[1] >> 12), (long long)(z[2] >> 12),
+			             (long long)(count == 4 ? z[3] >> 12 : 0), record->vertex[0].pos[0], record->vertex[0].pos[1], record->vertex[0].pos[2], t[0], t[1], t[2]);
+		}
+#endif
+		g_drawLevelNativeClipStats[2]++;
+		return 1;
+	}
+	for (k = 0; k < n; k++)
+	{
+		/* GTE: SX = OFX + IR1 * H / SZ (OFX = w / 2, OFY = h / 2: the clipper's preamble) */
+		s64 px = (((s64)w << 15) + ox[k] * h16 / oz[k]) >> 16;
+		s64 py = (((s64)h << 15) + oy[k] * h16 / oz[k]) >> 16;
+		sx[k] = (int)(px > 16383 ? 16383 : px < -16383 ? -16383 : px);
+		sy[k] = (int)(py > 16383 ? 16383 : py < -16383 ? -16383 : py);
+		left &= sx[k] < 0, right &= sx[k] >= w, top &= sy[k] < 0, bottom &= sy[k] >= h;
+	}
+	for (k = 0; k < n; k++)
+	{
+		int nx = (k + 1 == n) ? 0 : k + 1;
+		area += (s64)sx[k] * sy[nx] - (s64)sx[nx] * sy[k];
+	}
+#ifdef CTR_BEHOST
+	{
+		static int s_dumped;
+		if (getenv("BEHOST_NCDUMP") && s_dumped < 30 && !(left || right || top || bottom))
+		{
+			s_dumped++;
+			Platform_Log("[ncdump] count %d header %08x zc %d n %d area %lld lrtb %d%d%d%d z %lld %lld %lld %lld s %d,%d %d,%d %d,%d pos %d %d %d\n", count, record->header, (int)(zc >> 12), n, (long long)area,
+			             left, right, top, bottom, (long long)(z[0] >> 12), (long long)(z[1] >> 12), (long long)(z[2] >> 12), (long long)(count == 4 ? z[3] >> 12 : 0),
+			             sx[0], sy[0], sx[1], sy[1], sx[2], sy[2], record->vertex[0].pos[0], record->vertex[0].pos[1], record->vertex[0].pos[2]);
+		}
+	}
+#endif
+	if (left || right || top || bottom || !DrawLevelOvr1P_ShouldEmitClipRecordNclip(area > 0 ? 1 : (area < 0 ? -1 : 0), record))
+	{
+#ifdef CTR_BEHOST
+		{
+			char note[160];
+			snprintf(note, sizeof(note), "nativecull lrtb %d%d%d%d area %lld header %08x n %d s %d,%d %d,%d %d,%d", left, right, top, bottom, (long long)area, record->header, n, sx[0], sy[0], sx[1], sy[1], sx[2], sy[2]);
+			if (s_bhProbeX >= 0) Bh_ProbeNote(note);
+		}
+#endif
+		g_drawLevelNativeClipStats[2]++;
+		return 1;
+	}
+
+	DrawLevelOvr1P_SetClipRecordPageScratch(record);
+	for (k = 1; k + 1 < n; k++)
+	{
+		const int corner[3] = {0, k, k + 1};
+		struct DrawLevelOvr1PScratchVertex emit[3];
+		POLY_GT3 *prim = primMem->cursor;
+		u32 uv0, uv1, uv2, code;
+
+		if ((u8 *)(prim + 1) > (u8 *)primMem->end)
+			return 1;
+		memset(emit, 0, sizeof(emit));
+		for (r = 0; r < 3; r++)
+		{
+			int i = corner[r];
+			u8 *uv = (u8 *)&emit[r].flags;
+			emit[r].posScreen[0] = (s16)sx[i];
+			emit[r].posScreen[1] = (s16)sy[i];
+			uv[0] = (u8)ou[i];
+			uv[1] = (u8)ov[i];
+			emit[r].color_hi[0] = (u8)oc[i][0];
+			emit[r].color_hi[1] = (u8)oc[i][1];
+			emit[r].color_hi[2] = (u8)oc[i][2];
+		}
+		uv0 = DrawLevelOvr1P_StoreClipRecordUvScratch(&emit[0], DRAW_LEVEL_OVR1P_UV_SCRATCH_SLOT_0);
+		uv1 = DrawLevelOvr1P_StoreClipRecordUvScratch(&emit[1], DRAW_LEVEL_OVR1P_UV_SCRATCH_SLOT_1);
+		uv2 = DrawLevelOvr1P_StoreClipRecordUvScratch(&emit[2], DRAW_LEVEL_OVR1P_UV_SCRATCH_SLOT_2);
+		code = DrawLevelOvr1P_SelectRawPrimitiveCode(uv1, 0x36, 0x34);
+#ifdef CTR_BEHOST
+		{
+			static const int tri[3] = {0, 1, 2};
+			BH_PROBE(emit, tri, 3, "nativetri", (int)(record->otEntry - (u32)(u32)&pb->ptrOT[0]) / 4);
+		}
+#endif
+		DrawLevelOvr1P_WriteClipRecordGT3(prim, emit, code, uv0, uv1, uv2);
+		DrawLevelOvr1P_AddRawPrimToOt(primMem, prim, 9, (u32 *)(u32)record->otEntry);
+		primMem->cursor = prim + 1;
+		g_drawLevelNativeClipStats[1]++;
+	}
+	return 1;
+}
+#endif
+
 static int DrawLevelOvr1P_ConsumeClipRecords(struct PushBuffer *pb, struct PrimMem *primMem)
 {
 	u8 *start = DrawLevelOvr1P_GetClipRecordStart();
@@ -3365,6 +3621,18 @@ static int DrawLevelOvr1P_ConsumeClipRecords(struct PushBuffer *pb, struct PrimM
 			break;
 		}
 
+#ifdef CTR_NATIVE
+		if ((record->header & DRAW_LEVEL_OVR1P_NATIVE_CLIP_BIT) != 0)
+		{
+			if (!DrawLevelOvr1P_HasClipRecordConsumerPrimReserve(primMem))
+			{
+				return 0;
+			}
+			DrawLevelOvr1P_NativeClipRecord(pb, primMem, record, count);
+			cursor += recordSize;
+			continue;
+		}
+#endif
 		if (!Ovr226_800aa848_ProjectFirstThreeClipRecordsAndDispatch(pb, primMem, record))
 		{
 			return 0;
@@ -3770,6 +4038,8 @@ static int DrawLevelOvr1P_AreProjectedVerticesHalfNearSigned(const struct DrawLe
 		value &= (s8)projected[indices[vertexIndex]].clipHalfNear;
 	}
 
+	if (value < 0)
+		BH_PROBE(projected, indices, count, "halfnearS", 0);
 	return value < 0;
 }
 
@@ -4833,7 +5103,7 @@ static int Ovr226_800a4dcc_WriteGround4x1RenderedClippedRecordAtOtEntry(struct P
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	DrawLevelOvr1P_FinishClipRecord(cursor, recordSize);
 	return 1;
 }
 
@@ -6159,7 +6429,7 @@ static int Ovr226_800a6d6c_WriteGround4x2RenderedClippedRecordAtOtEntry(struct P
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	DrawLevelOvr1P_FinishClipRecord(cursor, recordSize);
 	return 1;
 }
 
@@ -6628,7 +6898,7 @@ static int Ovr226_800a898c_WriteDynamicRenderedClippedRecordAtOtEntry(struct Pus
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	DrawLevelOvr1P_FinishClipRecord(cursor, recordSize);
 	return 1;
 }
 
@@ -7063,7 +7333,7 @@ static int Ovr226_800aa5ac_WriteQuad4x4RenderedClippedRecordAtOtEntry(struct Pus
 		DrawLevelOvr1P_CopyClipRecordVertex(&record->vertex[vertexIndex], &projected[indices[vertexIndex]]);
 	}
 
-	BH_NEAR_COUNT(4); DrawLevelOvr1P_SetClipRecordCursor(cursor + recordSize);
+	DrawLevelOvr1P_FinishClipRecord(cursor, recordSize);
 	return 1;
 }
 

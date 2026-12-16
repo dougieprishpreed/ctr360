@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 /* The SDK writes bytes synchronously, in chunks of at most 511. Coalesce the
  * many short game probes, keeping diagnostics available within one second.
@@ -86,7 +87,44 @@ void Platform_FreezeTrace(const char *fmt,...)
     if(!xsdkFreezeFrames) return;
     va_list args; va_start(args,fmt); XsdkFreezeLineV(fmt,args); va_end(args);
 }
-void Platform_WatchStage(const char *stage) { xsdkWatchStage=stage; if(xsdkFreezeClose) XsdkFreezeLine("stage %s",stage); }
+/* [debug] stage_time = 1: CPU time from each stage marker to the next, per game
+ * update, logged every 300 updates as [stagetime] (largest first, 0.1 ms and
+ * up). Off by default; costs a counter read per marker when on. */
+int g_xsdkStageTime;
+/* Milliseconds from the Xenon time base (49.875 MHz); a monotonic clock in host tests. */
+static double XsdkStageNowMs(void)
+{
+#if defined(__powerpc__) || defined(__PPC__)
+    uint32_t hi,lo,again;
+    do{__asm__ volatile("mftbu %0":"=r"(hi));__asm__ volatile("mftb %0":"=r"(lo));__asm__ volatile("mftbu %0":"=r"(again));}while(hi!=again);
+    return (double)(((uint64_t)hi<<32)|lo)/49875.0;
+#else
+    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
+    return (double)t.tv_sec*1000.0+(double)t.tv_nsec/1e6;
+#endif
+}
+static void XsdkStageTime(const char *stage)
+{
+    static const char *names[96];static double total[96];static double last;static const char *prev;static unsigned updates;
+    double now=XsdkStageNowMs();int i;
+    if(prev){for(i=0;i<96 && names[i] && names[i]!=prev;i++){} if(i<96){names[i]=prev;total[i]+=now-last;}}
+    prev=stage;last=now;
+    if(strcmp(stage,"render-frame")!=0 || ++updates<300)return;
+    {
+        char line[480];int length,used[96]={0};double sum=0;
+        for(i=0;i<96 && names[i];i++)sum+=total[i];
+        length=snprintf(line,sizeof(line),"[stagetime] level %d ms/update %.2f:",sdata->gGT?(int)sdata->gGT->levelID:-1,sum/updates);
+        for(;;){
+            int best=-1;
+            for(i=0;i<96 && names[i];i++)if(!used[i] && (best<0 || total[i]>total[best]))best=i;
+            if(best<0 || total[best]/updates<0.1 || length>400)break;
+            used[best]=1;length+=snprintf(line+length,sizeof(line)-length," %s=%.2f",names[best],total[best]/updates);
+        }
+        Platform_Log("%s\n",line);
+        memset(total,0,sizeof(total));updates=0;
+    }
+}
+void Platform_WatchStage(const char *stage) { xsdkWatchStage=stage; if(g_xsdkStageTime) XsdkStageTime(stage); if(xsdkFreezeClose) XsdkFreezeLine("stage %s",stage); }
 void Platform_WatchTick(const void *tick) { xsdkWatchTick=tick; }
 /* For the fault handler (native_xsdk_fault.c). */
 const char *Platform_WatchStageName(void) { return xsdkWatchStage; }

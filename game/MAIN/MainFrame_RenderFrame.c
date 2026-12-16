@@ -13,7 +13,7 @@
 volatile int gCtrDebugSkipLevelGeometry = 0;
 #endif
 
-#ifdef _XBOX
+#ifdef CTR_NATIVE
 extern const u8 *g_nativeLevelPrimStart;
 extern const u8 *g_nativeLevelPrimEnd;
 #endif
@@ -21,7 +21,8 @@ extern const u8 *g_nativeLevelPrimEnd;
 static void MainFrame_TraceLateRender(const char *step)
 {
 #ifdef CTR_NATIVE
-#ifdef CTR_BEHOST
+#if defined(CTR_BEHOST) || defined(CTR_XSDK)
+	/* Behost and console stage timing ([debug] stage_time), and the watchdog's stage name. */
 	Platform_WatchStage(step);
 #endif
 	static int demoStart = -1;
@@ -188,14 +189,11 @@ void MainFrame_RenderFrame(struct GameTracker *gGT, struct GamepadSystem *gGamep
 		{
 			MAINFRAME_PERF_BEGIN(NATIVE_PERF_BUCKET_MAINFRAME_LEVEL_GEOMETRY);
 			MainFrame_TraceLateRender("geometry-enter");
-#ifdef _XBOX
-			// [graphics] close_seams (native_gpu.c) grows the polygons written here.
+			// [graphics] close_seams and near_geometry (native_gpu.c) act on the
+			// polygons written here.
 			g_nativeLevelPrimStart = (const u8 *)gGT->backBuffer->primMem.cursor;
-#endif
 			RenderAllLevelGeometry(gGT, lev, ptr_mesh_info);
-#ifdef _XBOX
 			g_nativeLevelPrimEnd = (const u8 *)gGT->backBuffer->primMem.cursor;
-#endif
 			MainFrame_TraceLateRender("geometry-exit");
 			MAINFRAME_PERF_END(NATIVE_PERF_BUCKET_MAINFRAME_LEVEL_GEOMETRY);
 		}
@@ -288,7 +286,9 @@ void MainFrame_RenderFrame(struct GameTracker *gGT, struct GamepadSystem *gGamep
 	// the scene then, to draw while the CPU waits; after the wait RenderSubmit
 	// only flips. Drawn after the wait, as retail does, the GPU sat idle
 	// through it.
+	MainFrame_TraceLateRender("ui-exit");
 	RenderSubmit_DrawNative(gGT);
+	MainFrame_TraceLateRender("native-draw-exit");
 	NativeRenderer_SubmitScene();
 #endif
 	MainFrame_TraceLateRender("vsync-enter");
@@ -1042,12 +1042,15 @@ static void RenderAllLevelGeometry_EachViewAs1P(struct GameTracker *gGT, struct 
 			g_ctrUnlimitedViewVisibility = 0;
 		}
 		gGT->numPlyrCurrGame = (u8)numPlyrCurrGame;
+		MainFrame_TraceLateRender("ctru-vis-exit");
 
 		/* RenderLists_Walk1P2P keeps every leaf at full detail under CTR Unlimited. */
 		gGT->bspLeafsDrawn += RenderLists_Init1P2P(ptr_mesh_info->bspRoot, gGT->visMem1->visLeafList[0], pushBuffer, (u32)&gGT->LevRenderLists[0],
 		                                           gGT->visMem1->bspList[0], 1);
+		MainFrame_TraceLateRender("ctru-lists-exit");
 		DrawLevelOvr1P(&gGT->LevRenderLists[0], pushBuffer, (struct BSP *)ptr_mesh_info, &gGT->backBuffer->primMem, gGT->visMem1->visFaceList[0],
 		               level1->ptr_tex_waterEnvMap);
+		MainFrame_TraceLateRender("ctru-drawlevel-exit");
 #ifdef CTR_BEHOST
 		if (!getenv("BEHOST_NOSKY")) /* coverage tests: level geometry only */
 #endif
@@ -1067,7 +1070,38 @@ static void RenderAllLevelGeometry_EachViewAs1P(struct GameTracker *gGT, struct 
 	memcpy(&gGT->cameraDC[0], &dc0, sizeof(struct CameraDC));
 }
 
+static void RenderAllLevelGeometry_Draw(struct GameTracker *gGT, struct Level *level1, struct mesh_info *ptr_mesh_info);
+
+#ifdef CTR_NATIVE
+/* [graphics] near_geometry (default 1): the level drawer sees where its
+ * vertices really project (native_gte_core.c g_nativeGteWideSxy) instead of
+ * the GTE's -1024..1023 screen limit. 0 keeps the original limit. */
+int g_nativeNearGeometry = 1;
+extern int g_nativeGteWideSxy;
+#endif
+
 void RenderAllLevelGeometry(struct GameTracker *gGT, struct Level *level1, struct mesh_info *ptr_mesh_info)
+{
+#ifdef CTR_NATIVE
+#if !defined(_XBOX) || defined(CTR_BEHOST)
+	/* PC/behost test switch: CTR_NEAR_GEOMETRY=0 turns near_geometry off. */
+	static int s_env = -1;
+	if (s_env < 0)
+	{
+		s_env = getenv("CTR_NEAR_GEOMETRY") != NULL;
+		if (s_env) g_nativeNearGeometry = atoi(getenv("CTR_NEAR_GEOMETRY"));
+		Platform_Log("[graphics] near_geometry=%d%s\n", g_nativeNearGeometry, s_env ? " (CTR_NEAR_GEOMETRY)" : "");
+	}
+#endif
+	g_nativeGteWideSxy = g_nativeNearGeometry;
+	RenderAllLevelGeometry_Draw(gGT, level1, ptr_mesh_info);
+	g_nativeGteWideSxy = 0;
+#else
+	RenderAllLevelGeometry_Draw(gGT, level1, ptr_mesh_info);
+#endif
+}
+
+static void RenderAllLevelGeometry_Draw(struct GameTracker *gGT, struct Level *level1, struct mesh_info *ptr_mesh_info)
 {
 	int i;
 	s32 distToScreen;

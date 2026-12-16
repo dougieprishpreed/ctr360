@@ -25,9 +25,12 @@ enum
 	 * way ratan2(dx, dz) grows (98%). BOTS charges and fires its turbo only
 	 * on frames with a drift and the front skid bit. */
 	CTRU_NAV_DRIFT_SPAN = 3,
-	CTRU_NAV_DRIFT_MIN = 150,  /* milliradians per 1000 units */
+	CTRU_NAV_DRIFT_MIN = 250,  /* milliradians per 1000 units */
 	CTRU_NAV_DRIFT_MAX = 600,
-	CTRU_NAV_DRIFT_RUN = 3,    /* shorter runs are left out */
+	/* Shorter runs are left out. With 150 and 3 the generated paths drifted on
+	 * 19-46% of their frames (retail Crash Cove 11-17%, Tiger Temple 25-28%),
+	 * and every drift frame is a turbo: bots ran ahead of retail's pace. */
+	CTRU_NAV_DRIFT_RUN = 5,
 	CTRU_NAV_FLAG_SKIDS = 0x6,
 	CTRU_NAV_FLAG_DRIFT_LEFT = 0x800,
 	CTRU_NAV_FLAG_DRIFT_RIGHT = 0x1000,
@@ -80,12 +83,13 @@ static s16 CtruNav_Spline(s32 p0, s32 p1, s32 p2, s32 p3, s32 t)
 	return (s16)(v / 8192);
 }
 
-/* The ground below (x, z) near height y: its height, normal and quadblock. */
-static int CtruNav_Ground(s16 x, s16 y, s16 z, s16 *groundY, SVec3 *normal, struct QuadBlock **quad)
+/* The ground below (x, z) near height y: its height, normal and quadblock.
+ * reachIndex 0 looks just around y, 1 up to 1024 units either way. */
+static int CtruNav_Ground(s16 x, s16 y, s16 z, s16 *groundY, SVec3 *normal, struct QuadBlock **quad, int reachIndex)
 {
 	static const s16 reach[2][2] = {{0x100, 0x80}, {0x400, 0x400}};
 	struct ScratchpadStruct *sps = CTR_SCRATCHPAD_PTR(struct ScratchpadStruct, 0x108);
-	for (int i = 0; i < 2; i++)
+	for (int i = reachIndex; i == reachIndex; i++)
 	{
 		SVec3 top = {.x = x, .y = (s16)(y - reach[i][0]), .z = z};
 		SVec3 bottom = {.x = x, .y = (s16)(y + reach[i][1]), .z = z};
@@ -254,29 +258,75 @@ static int CtruNav_Build(const struct Level *lev)
 			int found = 0;
 
 			memset(f, 0, sizeof(*f));
-			/* Side paths step aside on the track; half as far, then the middle, where the ground runs out. */
-			for (s32 side = (path - 1) * CTRU_NAV_SIDE; !found; side /= 2)
+			/* Side paths step aside on the track; half as far, then the middle, where the ground runs out.
+			 * Every step looks near the track's height first: the far reach at a step off a
+			 * bridge or ledge found the floor below (Dark Ruins: frames dropping 500-1100
+			 * units and back, bots moving impossibly). */
+			f->pos.x = x;
+			f->pos.z = z;
+			for (int reachIndex = 0; reachIndex < 2 && !found; reachIndex++)
 			{
-				s16 sx = x, sz = z;
-				if (tl != 0)
+				for (s32 side = (path - 1) * CTRU_NAV_SIDE;; side /= 2)
 				{
-					sx = (s16)(x - (s32)((s64)side * tz / tl));
-					sz = (s16)(z + (s32)((s64)side * tx / tl));
-				}
-				found = CtruNav_Ground(sx, y, sz, &groundY, &normal, &quad);
-				if (found || side == 0)
-				{
-					f->pos.x = sx;
-					f->pos.z = sz;
-					break;
+					s16 sx = x, sz = z;
+					if (tl != 0)
+					{
+						sx = (s16)(x - (s32)((s64)side * tz / tl));
+						sz = (s16)(z + (s32)((s64)side * tx / tl));
+					}
+					found = CtruNav_Ground(sx, y, sz, &groundY, &normal, &quad, reachIndex);
+					if (found)
+					{
+						f->pos.x = sx;
+						f->pos.z = sz;
+					}
+					if (found || side == 0)
+						break;
 				}
 			}
 			f->pos.y = found ? groundY : y;
-			f->flags = (s16)(found ? (quad->terrain_type & 0xf) << 3 : 0);
+			/* Bots take their speed decay from the frame's terrain: ice keeps 1/8 of
+			 * asphalt's (TERRAIN_ICE botFrictionScale 0x20). Retail paths are ice on
+			 * about 7% of their frames (Blizzard Bluff runs on icy road, 0x80); on
+			 * Frozen Depths, ice on two thirds of the frames, bots ran 40% faster than
+			 * on any retail track. Their frames on ice take the icy road's. */
+			{
+				int terrain = found ? (quad->terrain_type & 0xf) : TERRAIN_ASPHALT;
+				if (terrain == TERRAIN_ICE)
+					terrain = TERRAIN_ICY_ROAD;
+				f->flags = (s16)(terrain << 3);
+			}
 			f->goBackCount = found ? quad->checkpointIndex : s_ctruNavSegment[i];
 			f->pathChangeOpcode = (s16)((((path + 1) % 3) << 10) | n);
 			f->specialBits = 0;
 			s_ctruNavNormal[n] = normal;
+		}
+		/* A jump's gap: no ground near the path's height, and the far reach found the
+		 * floor below, so one to three frames dip into the pit and come back up (Dark
+		 * Ruins, 1,091 units down and 847 up). Those frames follow the line between
+		 * their neighbours instead, through the air as over retail's jumps. */
+		for (int n = 1; n + 1 < samples; n++)
+		{
+			for (int k = 1; k <= 3 && n + k < samples; k++)
+			{
+				s32 y0 = nav->frame[n - 1].pos.y, y1 = nav->frame[n + k].pos.y, j, dips = 1;
+				if (y1 - y0 > 300 || y0 - y1 > 300)
+					continue;
+				for (j = 0; j < k && dips; j++)
+				{
+					s32 line = y0 + (y1 - y0) * (j + 1) / (k + 1), d = nav->frame[n + j].pos.y - line;
+					dips = d > 300 || d < -300;
+				}
+				if (!dips)
+					continue;
+				for (j = 0; j < k; j++)
+				{
+					nav->frame[n + j].pos.y = (s16)(y0 + (y1 - y0) * (j + 1) / (k + 1));
+					s_ctruNavNormal[n + j] = (SVec3){.x = 0, .y = 0x1000, .z = 0};
+				}
+				n += k - 1;
+				break;
+			}
 		}
 		/* Distances, heading and slope to the next frame, then the tilt that heading needs. */
 		for (int n = 0; n < samples; n++)

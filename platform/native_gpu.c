@@ -393,6 +393,9 @@ void MakeLineArray(GrVertex *vertex, VERTTYPE *p0, VERTTYPE *p1)
 	} // TODO diagonal line alignment
 }
 
+/* Level drawer output this frame (MainFrame_RenderFrame, MainHD midpoints). */
+const u8 *g_nativeLevelPrimStart;
+const u8 *g_nativeLevelPrimEnd;
 #if defined(_XBOX)
 #include <math.h>
 
@@ -412,8 +415,6 @@ void MakeLineArray(GrVertex *vertex, VERTTYPE *p0, VERTTYPE *p1)
  * round trip through memory); this one tests the area in integers and needs
  * one square root an edge and one division a corner. */
 int g_nativeCloseSeams = 1;
-const u8 *g_nativeLevelPrimStart;
-const u8 *g_nativeLevelPrimEnd;
 // Set by AddSplit: the polygon blends with no opaque texels (untextured or an
 // override texture). Textured semi-transparent ones blend only STP texels, in
 // their own pass, which psx.vert draws without the growth.
@@ -504,12 +505,15 @@ static void NativeGpu_CloseSeams(GrVertex *vertex, int count, const VERTTYPE *pr
  * close to the camera projects to the GTE's saturated -1024/+1023 range and
  * hits that limit, so the original never showed it. Drawing it stretched one
  * texture across the view (the green triangles on CTR Unlimited tracks).
+ * Since near_geometry gives level polygons their real corners, only triangles
+ * with a corner pinned at the limit are dropped.
  * Seams lanes and all, an over-limit triangle becomes three copies of its
  * first vertex: zero area. */
 int g_nativePsxPolyLimit = 1;
 unsigned g_nativePsxPolyLimitCulls;
 
-static void NativeGpu_ApplyPsxPolyLimit(GrVertex *vertex, int triangles)
+extern int g_nativeNearGeometry;
+static void NativeGpu_ApplyPsxPolyLimit(GrVertex *vertex, int triangles, const void *prim)
 {
 #if !defined(_XBOX)
 	static int s_env = -1; /* test runs: CTR_PSX_POLY_LIMIT=0 turns it off */
@@ -519,6 +523,11 @@ static void NativeGpu_ApplyPsxPolyLimit(GrVertex *vertex, int triangles)
 		if (s_env) g_nativePsxPolyLimit = atoi(getenv("CTR_PSX_POLY_LIMIT"));
 	}
 #endif
+	/* The level drawer's polygons have their real corners (near_geometry), so
+	 * drawn whole they are right: the limit there only made holes in the near
+	 * track (seen on every track since candidate 22). */
+	if (g_nativeNearGeometry && (const u8 *)prim >= g_nativeLevelPrimStart && (const u8 *)prim < g_nativeLevelPrimEnd)
+		return;
 	for (int t = 0; t < triangles; t++, vertex += 3)
 	{
 		int minX = vertex[0].x, maxX = vertex[0].x, minY = vertex[0].y, maxY = vertex[0].y;
@@ -1878,7 +1887,7 @@ internal int ProcessFlatPoly(P_TAG *polyTag)
 		MakeTexcoordTriangleZero(firstVertex, 0);
 		MakeColourTriangle(firstVertex, shadeTexOn, &poly->r0, &poly->r0, &poly->r0);
 
-		NativeGpu_ApplyPsxPolyLimit(firstVertex, 1);
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 1, polyTag);
 		s_gpu.vertexIndex += 3;
 
 		return 4;
@@ -1899,7 +1908,7 @@ internal int ProcessFlatPoly(P_TAG *polyTag)
 			                     GET_TPAGE_DITHER(activeDrawEnv.tpage) || activeDrawEnv.dtd);
 			MakeColourTriangle(firstVertex, shadeTexOn, &poly->r0, &poly->r0, &poly->r0);
 
-			NativeGpu_ApplyPsxPolyLimit(firstVertex, 1);
+			NativeGpu_ApplyPsxPolyLimit(firstVertex, 1, polyTag);
 			s_gpu.vertexIndex += 3;
 		}
 		return 7;
@@ -1916,7 +1925,7 @@ internal int ProcessFlatPoly(P_TAG *polyTag)
 		MakeColourQuad(firstVertex, shadeTexOn, &poly->r0, &poly->r0, &poly->r0, &poly->r0);
 
 		TriangulateQuad();
-		NativeGpu_ApplyPsxPolyLimit(firstVertex, 2);
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 2, polyTag);
 
 		s_gpu.vertexIndex += 6;
 		return 5;
@@ -1935,7 +1944,7 @@ internal int ProcessFlatPoly(P_TAG *polyTag)
 		MakeColourQuad(firstVertex, shadeTexOn, &poly->r0, &poly->r0, &poly->r0, &poly->r0);
 
 		TriangulateQuad();
-		NativeGpu_ApplyPsxPolyLimit(firstVertex, 2);
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 2, polyTag);
 
 		s_gpu.vertexIndex += 6;
 
@@ -1964,7 +1973,7 @@ internal int ProcessGouraudPoly(P_TAG *polyTag)
 		MakeTexcoordTriangleZero(firstVertex, 1);
 		MakeColourTriangle(firstVertex, shadeTexOn, &poly->r0, &poly->r1, &poly->r2);
 
-		NativeGpu_ApplyPsxPolyLimit(firstVertex, 1);
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 1, polyTag);
 		s_gpu.vertexIndex += 3;
 
 		return 6;
@@ -1981,7 +1990,7 @@ internal int ProcessGouraudPoly(P_TAG *polyTag)
 		MakeTexcoordTriangle(firstVertex, &poly->u0, &poly->u1, &poly->u2, poly->tpage, poly->clut, GET_TPAGE_DITHER(activeDrawEnv.tpage) || activeDrawEnv.dtd);
 		MakeColourTriangle(firstVertex, shadeTexOn, &poly->r0, &poly->r1, &poly->r2);
 
-		NativeGpu_ApplyPsxPolyLimit(firstVertex, 1);
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 1, polyTag);
 		s_gpu.vertexIndex += 3;
 
 		return 9;
@@ -1998,7 +2007,7 @@ internal int ProcessGouraudPoly(P_TAG *polyTag)
 		MakeColourQuad(firstVertex, shadeTexOn, &poly->r0, &poly->r1, &poly->r3, &poly->r2);
 
 		TriangulateQuad();
-		NativeGpu_ApplyPsxPolyLimit(firstVertex, 2);
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 2, polyTag);
 
 		s_gpu.vertexIndex += 6;
 
@@ -2018,7 +2027,7 @@ internal int ProcessGouraudPoly(P_TAG *polyTag)
 		MakeColourQuad(firstVertex, shadeTexOn, &poly->r0, &poly->r1, &poly->r3, &poly->r2);
 
 		TriangulateQuad();
-		NativeGpu_ApplyPsxPolyLimit(firstVertex, 2);
+		NativeGpu_ApplyPsxPolyLimit(firstVertex, 2, polyTag);
 
 		s_gpu.vertexIndex += 6;
 

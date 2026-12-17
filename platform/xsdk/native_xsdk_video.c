@@ -561,7 +561,7 @@ extern int g_nativeNearGeometry;
 static void XvConfig(const char *section,const char *key,const char *value,void *context)
 {
     (void)context;
-    if(!strcmp(section,"debug")){if(!strcmp(key,"self_test"))xvSelfTest=value[0]=='1';if(!strcmp(key,"stage_time"))g_xsdkStageTime=value[0]=='1';if(!strcmp(key,"combined_stp")){extern int g_nativeCombinedSTP;g_nativeCombinedSTP=value[0]=='1';}if(!strcmp(key,"seam_big")&&value[0]=='0'){extern int g_nativeSeamBigArea2;g_nativeSeamBigArea2=1<<30;}return;}
+    if(!strcmp(section,"debug")){if(!strcmp(key,"self_test"))xvSelfTest=value[0]=='1';if(!strcmp(key,"pickup_vram_check")){extern int g_ctruPickupVramCheck;g_ctruPickupVramCheck=value[0]=='1';}if(!strcmp(key,"xa_timing")){extern int g_nativeAudioXaTiming;g_nativeAudioXaTiming=value[0]=='1';}if(!strcmp(key,"stage_time"))g_xsdkStageTime=value[0]=='1';if(!strcmp(key,"combined_stp")){extern int g_nativeCombinedSTP;g_nativeCombinedSTP=value[0]=='1';}if(!strcmp(key,"seam_big")&&value[0]=='0'){extern int g_nativeSeamBigArea2;g_nativeSeamBigArea2=1<<30;}return;}
     if(!strcmp(section,"gameplay")){if(!strcmp(key,"custom_track_item_boxes")){extern int g_ctruCustomTrackItemBoxes;g_ctruCustomTrackItemBoxes=value[0]=='1';}return;}
     if(strcmp(section,"graphics"))return;
     // interpolation = 2 keeps menus, the hub, cutscenes and results at 30 FPS.
@@ -891,6 +891,18 @@ void NativeRenderer_ReadVRAM(u16 *dst,int x,int y,int w,int h)
 {
     if(!dst || !XvValidRect(x,y,w,h))return;XvSyncCPU();
     for(int row=0;row<h;row++)memcpy(dst+row*w,xv.pixels+(y+row)*1024+x,w*2);
+}
+int NativeRenderer_ReadVRAMFromGPU(u16 *dst,int x,int y,int w,int h)
+{
+    if(!dst || !XvValidRect(x,y,w,h))return 0;
+    if(xv.vramCPUChanged)NativeRenderer_UpdateVRAM();
+    xvCost.reads++;
+    XvApplyFills();XvReadTarget(&xv.vram);
+    for(int row=0;row<h;row++)for(int i=0;i<w;i++){
+        const u8 *p=xv.staging.map+4*((size_t)(y+row)*1024+x+i);
+        dst[row*w+i]=(u16)(p[0]|p[1]<<8);
+    }
+    return 1;
 }
 int NativeRenderer_GetVRAMStateSize(void) { return sizeof(xv.pixels); }
 int NativeRenderer_CaptureVRAMState(void *dst,int size)

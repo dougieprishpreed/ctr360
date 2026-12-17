@@ -248,7 +248,27 @@ struct NativeAudioXaSource
 	int firstBufferedSector;
 	int bufferedSectors;
 	int singleSector;
+	int sectorsRead, reads; /* for [debug] xa_timing */
 };
+
+int g_nativeAudioXaTiming = 1; /* [debug] xa_timing: log voice lines whose start takes 4 ms or more */
+
+#if defined(CTR_BEHOST)
+#include <time.h>
+#endif
+static u64 NativeAudio_NowUs(void)
+{
+#if defined(CTR_BEHOST)
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (u64)now.tv_sec * 1000000u + (u64)now.tv_nsec / 1000u;
+#elif defined(CTR_XSDK)
+	return (u64)GetTickCount() * 1000u;
+#else
+	const u64 counter = SDL_GetPerformanceCounter(), frequency = SDL_GetPerformanceFrequency();
+	return counter / frequency * 1000000u + counter % frequency * 1000000u / frequency;
+#endif
+}
 
 struct NativeAudioXaPreparedStream
 {
@@ -2030,11 +2050,14 @@ internal int NativeAudio_XaSourceReadSector(struct NativeAudioXaSource *src, int
 		}
 		else if (src->kind == NATIVE_AUDIO_XA_SOURCE_DISC)
 		{
-			if (!NativeDiscImage_ReadRawSectors(&src->discFile, (u32)sector, (u32)count, src->readBuffer)) return 0;
+			if (count == 1 ? !NativeDiscImage_ReadRawSector1(&src->discFile, (u32)sector, src->readBuffer)
+			               : !NativeDiscImage_ReadRawSectors(&src->discFile, (u32)sector, (u32)count, src->readBuffer)) return 0;
+			src->sectorsRead += count;
 		}
 		else return 0;
 		src->firstBufferedSector = sector;
 		src->bufferedSectors = count;
+		src->reads++;
 	}
 	memcpy(dst, src->readBuffer + (size_t)(sector - src->firstBufferedSector) * (size_t)src->sectorSize, (size_t)src->sectorSize);
 	return 1;
@@ -2309,10 +2332,21 @@ internal int NativeAudio_PrepareXATrack(int categoryID, int xaID, struct NativeA
 		Platform_Log("[audio] XA cache-hit category=%d track=%d bytes=%u\n", categoryID, xaID, (unsigned)bytes);
 		return 1;
 	}
+	const u64 start = NativeAudio_NowUs();
 	if (!NativeAudio_LookupXATrackInfo(categoryID, xaID, &info) ||
 	    !NativeAudio_BuildXAPath(path, sizeof(path), categoryID, info.fileNumber) ||
 	    !NativeAudio_XaSourceOpen(path, &source)) return 0;
+	const u64 opened = NativeAudio_NowUs();
 	int result = NativeAudio_PrepareXAStream(&source, info.channelFilter, info.numSectors, prepared);
+	if (g_nativeAudioXaTiming)
+	{
+		/* on the game thread: a voice line's start costs a frame this long */
+		const u64 now = NativeAudio_NowUs();
+		const unsigned openUs = (unsigned)(opened - start), totalUs = (unsigned)(now - start);
+		if (totalUs >= 4000)
+			Platform_Log("[audio] XA %d/%d prepared in %u.%u ms (open %u.%u): %d sectors kept, %d read in %d reads\n", categoryID, xaID,
+			             totalUs / 1000, totalUs / 100 % 10, openUs / 1000, openUs / 100 % 10, (int)prepared->sectorCount, source.sectorsRead, source.reads);
+	}
 	NativeAudio_XaSourceClose(&source);
 	return result;
 }

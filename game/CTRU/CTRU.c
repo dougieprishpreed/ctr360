@@ -84,7 +84,7 @@ void CTRU_OnLevelLoaded(struct Level *level)
 			const struct InstDef *d = &level->ptrInstDefs[i];
 			Platform_Log("[instdump] level %d inst %u %.16s modelID %d pos %d %d %d rot %d %d %d scale %d %d %d model %.16s\n", (int)gGT->levelID, i, d->name, d->modelID,
 			             d->pos.x, d->pos.y, d->pos.z, d->rot.x, d->rot.y, d->rot.z, d->scale.x, d->scale.y, d->scale.z, d->model ? d->model->name : "-");
-			if (d->modelID == PU_RANDOM_CRATE && level->ptr_mesh_info)
+			if ((d->modelID == PU_RANDOM_CRATE || d->modelID == PU_FRUIT_CRATE || d->modelID == PU_WUMPA_FRUIT) && level->ptr_mesh_info)
 			{
 				/* how high retail sets its item boxes over the ground below them */
 				struct ScratchpadStruct *sps = CTR_SCRATCHPAD_PTR(struct ScratchpadStruct, 0x108);
@@ -94,7 +94,7 @@ void CTRU_OnLevelLoaded(struct Level *level)
 				sps->Union.QuadBlockColl.quadFlagsIgnored = 0;
 				sps->Union.QuadBlockColl.searchFlags = COLL_SEARCH_HIGH_LOD;
 				COLL_SearchBSP_CallbackQUADBLK(&top, &bottom, sps, 0);
-				Platform_Log("[instdump] level %d crate %u over ground %d (hit %d)\n", (int)gGT->levelID, i,
+				Platform_Log("[instdump] level %d pickup %u model %d over ground %d (hit %d)\n", (int)gGT->levelID, i, (int)d->modelID,
 				             sps->boolDidTouchQuadblock ? d->pos.y - sps->Union.QuadBlockColl.hitPos.y : -9999, (int)sps->boolDidTouchQuadblock);
 			}
 		}

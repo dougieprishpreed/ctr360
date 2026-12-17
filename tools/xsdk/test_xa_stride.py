@@ -49,6 +49,7 @@ typedef uint8_t u8;typedef int16_t s16;typedef uint32_t u32;
 #define internal static
 struct NativeDiscImageFile {int unused;};
 static int NativeDiscImage_ReadRawSectors(const struct NativeDiscImageFile *f,u32 s,u32 n,void *d){(void)f;(void)s;(void)n;(void)d;return 0;}
+static int NativeDiscImage_ReadRawSector1(const struct NativeDiscImageFile *f,u32 s,void *d){(void)f;(void)s;(void)d;return 0;}
 enum {NATIVE_AUDIO_XA_SOURCE_HOST_FILE=1,NATIVE_AUDIO_XA_SOURCE_DISC=2};
 '''+''.join(l+'\n' for l in src.splitlines() if re.match(r'#define (XA_|NATIVE_AUDIO_XA_READ_BATCH)',l))+re.search(r'struct NativeAudioXaSource\s*\{.*?\};',src,re.S)[0]+'\n'+re.search(r'struct NativeAudioXaPreparedStream\s*\{.*?\};',src,re.S)[0]+r'''
 static unsigned long reads;

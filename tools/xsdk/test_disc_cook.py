@@ -7,6 +7,11 @@ finding the player's .bin. With --disc, --recipe and --expect, the player's
 real image is converted too and must hash to the PC converter's image; with
 --old-image (one converted before 1.0.4.0) and --patches as well, the game's
 in-memory patch must turn that image's Pinstripe heads into the new image's.
+xdelta3 patches (CTR Unlimited's comes as one, made against the USA image) are
+checked on synthetic images when xdelta3 is installed: small and large
+windows, a damaged patch, another source, compressed patches refused; with
+--patch, --patch-source and --patch-target, the USA image through CTR
+Unlimited's patch must convert to the image CTR Unlimited's own .bin does.
 The patch itself is checked on synthetic entries: applied only to the old
 bytes, never to converted ones or other entries, and refused, the bytes left
 alone, when damaged or when its result isn't the cooker's.
@@ -28,13 +33,17 @@ p.add_argument('--recipe', type=Path)
 p.add_argument('--expect')
 p.add_argument('--old-image', type=Path)
 p.add_argument('--patches', type=Path)
+p.add_argument('--patch', type=Path)
+p.add_argument('--patch-source', type=Path)
+p.add_argument('--patch-target', type=Path)
+p.add_argument('--patch-recipe', type=Path)
 a = p.parse_args()
 a.out.mkdir(parents=True, exist_ok=True)
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / 'tools' / 'xsdk'))
 from make_cook_recipe import apply, encode  # noqa: E402
 
-OK, BAD_RECIPE, WRONG_SIZE, READ_FAILED, WRITE_FAILED, MISMATCH = range(6)
+OK, BAD_RECIPE, WRONG_SIZE, READ_FAILED, WRITE_FAILED, MISMATCH, BAD_PATCH, PATCH_SOURCE = range(8)
 SECTOR, DATA = 2352, 2048
 main = r'''
 #include <stdio.h>
@@ -57,6 +66,22 @@ int main(int argc, char **argv){
   int result = NativeDiscCook_PatchEntry(patches, pn, (uint32_t)strtoul(argv[3], 0, 10), bytes, n);
   FILE *out = fopen(argv[5], "wb"); fwrite(bytes, 1, n, out); fclose(out);
   printf("patch %d\n", result);
+  return 0;
+ }
+ if (!strcmp(argv[1], "patched")) {
+  FILE *f = fopen(argv[2], "rb"); static unsigned char recipe[1 << 24]; size_t n = fread(recipe, 1, sizeof(recipe), f); fclose(f);
+  FILE *pf = fopen(argv[3], "rb"); fseek(pf, 0, SEEK_END); long pn = ftell(pf); fseek(pf, 0, SEEK_SET);
+  unsigned char *patch = malloc(pn); pn = (long)fread(patch, 1, pn, pf); fclose(pf);
+  struct NativeDiscCookRecipe r; struct NativeDiscCookPatch p;
+  if (!NativeDiscCook_OpenRecipe(&r, recipe, n)) { puts("result 1"); return 0; }
+  if (!NativeDiscCook_OpenPatch(&p, patch, (size_t)pn)) { puts("result open"); return 0; }
+  int result = NativeDiscCook_ConvertPatched(&r, &p, argv[4], argv[5], Progress, NULL);
+  printf("result %d calls %u done %u of %u windows %u blocks %u\n", result, calls, lastDone, lastTotal, p.windows, p.sourceBlocksRead);
+  return 0;
+ }
+ if (!strcmp(argv[1], "findpatch")) {
+  char out[512]; uint64_t bytes = 0;
+  for (int i = 0; NativeDiscCook_FindPatch(argv[2], i, out, sizeof(out), &bytes); i++) printf("%s %llu\n", out + strlen(argv[2]), (unsigned long long)bytes);
   return 0;
  }
  FILE *f = fopen(argv[2], "rb"); static unsigned char recipe[1 << 24]; size_t n = fread(recipe, 1, sizeof(recipe), f); fclose(f);
@@ -170,6 +195,76 @@ result, words = convert(unheld, a.out / 'recipe.bin', a.out / 'disc.bin', out)
 assert result != OK, words
 print('PASS: writing each read whole (words across a read\'s end lost) rejected')
 
+# xdelta3 patches (NativeDiscCook_ConvertPatched).
+import shutil  # noqa: E402
+
+
+def convert_patched(recipe_path, patch_path, source_path, out_path):
+    r = subprocess.run([str(exe), 'patched', str(recipe_path), str(patch_path), str(source_path), str(out_path)],
+                       capture_output=True, text=True, check=True)
+    words = r.stdout.split()
+    return (words[1] if words[1] == 'open' else int(words[1])), words
+
+
+xdelta = shutil.which('xdelta3')
+if xdelta:
+    target = bytearray(image)
+    target[300000:300000] = bytes(rng.getrandbits(8) for _ in range(5000))  # inserted
+    del target[900000:920000]                                              # removed
+    target[2000000:2000000] = image[10000:110000]                          # moved from far before
+    for k in range(200):                                                   # scattered changes
+        target[rng.randrange(len(target))] ^= 0x5a
+    target += bytes(rng.getrandbits(8) for _ in range(-len(target) % SECTOR + 3 * SECTOR))
+    patched_runs = [(100, 2, 10), (DATA * 5 - 2, 4, 1), (DATA * 800 + 8, 4, 50)]
+    patched_expected = bytearray(target)
+    apply(patched_expected, patched_runs)
+    (a.out / 'target-recipe.bin').write_bytes(encode(patched_runs, len(target), zlib.crc32(patched_expected) & 0xffffffff))
+    (a.out / 'target.bin').write_bytes(target)
+    for name, window in (('small', '-W 16384'), ('large', '')):
+        patch_file = a.out / ('patch-%s.xdelta' % name)
+        subprocess.run([xdelta, '-e', '-f', '-S', 'none'] + window.split() +
+                       ['-s', str(a.out / 'disc.bin'), str(a.out / 'target.bin'), str(patch_file)], check=True)
+        result, words = convert_patched(a.out / 'target-recipe.bin', patch_file, a.out / 'disc.bin', out)
+        assert result == OK, words
+        assert out.read_bytes() == bytes(patched_expected), 'patched bytes differ (%s windows)' % name
+        print('PASS: an xdelta3 patch in %s windows converts exactly' % words[-3])
+    patch_bytes = bytearray((a.out / 'patch-small.xdelta').read_bytes())
+    # a byte of an ADD's data changed: the window's Adler-32 (or the patch's own structure) catches it
+    inside = 0
+    for at in (len(patch_bytes) // 3, len(patch_bytes) // 2, len(patch_bytes) * 2 // 3, len(patch_bytes) - 40):
+        damaged = bytearray(patch_bytes)
+        damaged[at] ^= 0x40
+        (a.out / 'damaged.xdelta').write_bytes(damaged)
+        result, words = convert_patched(a.out / 'target-recipe.bin', a.out / 'damaged.xdelta', a.out / 'disc.bin', out)
+        assert result in ('open', WRONG_SIZE, BAD_PATCH, PATCH_SOURCE) and not out.exists(), (at, words)
+        inside += result in (BAD_PATCH, PATCH_SOURCE)
+    assert inside > 0
+    (a.out / 'cut.xdelta').write_bytes(patch_bytes[:-7])
+    result, words = convert_patched(a.out / 'target-recipe.bin', a.out / 'cut.xdelta', a.out / 'disc.bin', out)
+    assert result == 'open' and not out.exists(), words
+    result, words = convert_patched(a.out / 'target-recipe.bin', a.out / 'patch-small.xdelta', a.out / 'other.bin', out)
+    assert result == PATCH_SOURCE and not out.exists(), words
+    result, words = convert_patched(a.out / 'target-recipe.bin', a.out / 'patch-small.xdelta', a.out / 'short.bin', out)
+    assert result in (OK, PATCH_SOURCE, WRONG_SIZE, BAD_PATCH) and (result != OK or out.read_bytes() == bytes(patched_expected)), words
+    result, words = convert_patched(a.out / 'recipe.bin', a.out / 'patch-small.xdelta', a.out / 'disc.bin', out)
+    assert result == WRONG_SIZE and not out.exists(), words
+    subprocess.run([xdelta, '-e', '-f', '-S', 'djw', '-s', str(a.out / 'disc.bin'), str(a.out / 'target.bin'),
+                    str(a.out / 'djw.xdelta')], check=True)
+    result, words = convert_patched(a.out / 'target-recipe.bin', a.out / 'djw.xdelta', a.out / 'disc.bin', out)
+    assert result == 'open', words
+    print('PASS: damaged, cut and compressed patches, another source and another recipe are refused, leaving no file')
+    folder = a.out / 'app-patch'
+    folder.mkdir(exist_ok=True)
+    for f in folder.iterdir():
+        f.unlink()
+    (folder / 'readme.txt').write_bytes(b'x')
+    (folder / 'CTR_UNLIMITED_V1.0.0.XDELTA').write_bytes(b'x' * 7)
+    found = subprocess.run([str(exe), 'findpatch', str(folder) + '/'], capture_output=True, text=True).stdout.split()
+    assert found == ['CTR_UNLIMITED_V1.0.0.XDELTA', '7'], found
+    print('PASS: a .xdelta is found in any case, never another file')
+else:
+    print('SKIP: xdelta3 patches (no xdelta3 here to make them)')
+
 # The in-memory patch for older images' raw entries (NativeDiscCook_PatchEntry).
 import struct  # noqa: E402
 
@@ -248,3 +343,20 @@ if a.disc:
     os.remove(out_real)
     assert digest.hexdigest() == a.expect.lower(), digest.hexdigest()
     print('PASS: the player\'s image converts to %s, the PC converter\'s image' % digest.hexdigest())
+
+if a.patch:
+    digests = []
+    for name, args in (('own .bin', ['convert', str(a.patch_recipe), str(a.patch_target)]),
+                       ('USA .bin + patch', ['patched', str(a.patch_recipe), str(a.patch), str(a.patch_source)])):
+        out_real = a.out / 'real-patched.bin.part'
+        r = subprocess.run([str(exe)] + args + [str(out_real)], capture_output=True, text=True, check=True)
+        assert r.stdout.split()[1] == '0', (name, r.stdout)
+        digest = hashlib.sha256()
+        with open(out_real, 'rb') as f:
+            for block in iter(lambda: f.read(1 << 22), b''):
+                digest.update(block)
+        os.remove(out_real)
+        digests.append(digest.hexdigest())
+        print('  %s: %s (%s)' % (name, digest.hexdigest(), r.stdout.strip()))
+    assert digests[0] == digests[1], digests
+    print('PASS: the USA image through the patch converts to the image of the patched .bin')

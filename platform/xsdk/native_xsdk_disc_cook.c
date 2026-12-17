@@ -4,9 +4,14 @@
  * behind a screen of the SDK's text with a progress bar. The screen has the
  * GPU before the game's renderer takes it. Once the image is in place the
  * .bin and its .cue are deleted and the game starts again, finding the image
- * as any later start does. */
+ * as any later start does. CTR Unlimited's xdelta patch beside the USA .bin
+ * is applied as it converts (and deleted with it), so the player needn't patch
+ * the .bin on a PC first; the .bin already patched converts as well. */
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <xsdk/gpu.h>
@@ -225,16 +230,49 @@ static void CookScreen_Progress(void *context, uint32_t done, uint32_t sectors)
     CookScreen_Frame("Converting your disc image", progress->body, (int)((uint64_t)done * 100 / sectors), footer);
 }
 
+/* A patch file whole (CTR Unlimited's is 6 MB); NULL when it can't be read. */
+static unsigned char *Cook_ReadPatch(const char *path, uint64_t bytes)
+{
+    unsigned char *data;
+    size_t got = 0;
+    int file;
+    if (bytes == 0 || bytes > (64u << 20)) return NULL;
+    data = (unsigned char *)malloc((size_t)bytes);
+    if (data == NULL) return NULL;
+    file = open(path, O_RDONLY);
+    if (file >= 0)
+    {
+        while (got < bytes)
+        {
+            size_t want = bytes - got < (1u << 20) ? (size_t)(bytes - got) : (1u << 20);
+            ssize_t n = read(file, data + got, want);
+            if (n <= 0) break;
+            got += (size_t)n;
+        }
+        close(file);
+    }
+    if (got != bytes)
+    {
+        free(data);
+        return NULL;
+    }
+    return data;
+}
+
 /* 1 when it made the image and the game couldn't start again, so this start
  * has to look for the image anew; 0 when nothing changed. */
 int NativeXsdk_PrepareDisc(void)
 {
     struct NativeDiscCookRecipe recipe, unlimited;
+    struct NativeDiscCookPatch patch;
     struct CookProgress progress;
     struct stat info;
     char source[400], cue[400], body[512], note[XSDK_LAUNCH_DATA_MAX_BYTES + 1], self[300];
-    const char *name;
-    uint64_t bytes = 0;
+    char patchPath[400], otherPatch[400] = "";
+    const char *name, *patchName = NULL;
+    unsigned char *patchData = NULL;
+    uint64_t bytes = 0, patchBytes = 0;
+    uint32_t retailBytes;
     size_t noteBytes;
     int found, result;
 
@@ -249,12 +287,40 @@ int NativeXsdk_PrepareDisc(void)
         Platform_LogError("[disc] the cook recipe in this XEX is damaged\n");
         return 0;
     }
+    retailBytes = recipe.imageBytes;
     found = NativeDiscCook_FindImage(COOK_FOLDER, recipe.imageBytes, source, sizeof(source), &bytes);
     if (found && bytes == unlimited.imageBytes)
     {
         /* The retail image's size wins when both are here; this one is CTR Unlimited. */
         recipe = unlimited;
         Platform_LogWarn("[disc] %s has the size of the CTR Unlimited image\n", source);
+    }
+    else if (found && bytes == retailBytes)
+    {
+        /* CTR Unlimited's patch beside the USA image: the one that makes the image of its size */
+        memset(&patch, 0, sizeof(patch));
+        for (int i = 0; NativeDiscCook_FindPatch(COOK_FOLDER, i, patchPath, sizeof(patchPath), &patchBytes); i++)
+        {
+            unsigned char *data = Cook_ReadPatch(patchPath, patchBytes);
+            if (data != NULL && NativeDiscCook_OpenPatch(&patch, data, (size_t)patchBytes) &&
+                patch.targetBytes == unlimited.imageBytes && patch.sourceBytes <= retailBytes)
+            {
+                patchData = data;
+                patchName = patchPath + strlen(COOK_FOLDER);
+                break;
+            }
+            Platform_LogWarn("[disc] %s isn't CTR Unlimited 1.0.0's patch (%s, makes %lu bytes)\n", patchPath,
+                             data == NULL ? "unreadable" : "read", (unsigned long)patch.targetBytes);
+            free(data);
+            memset(&patch, 0, sizeof(patch));
+            if (otherPatch[0] == 0) snprintf(otherPatch, sizeof(otherPatch), "%s", patchPath + strlen(COOK_FOLDER));
+        }
+        if (patchData != NULL)
+        {
+            recipe = unlimited;
+            Platform_LogWarn("[disc] %s patches %s to CTR Unlimited: %u windows, %lu bytes of the image read at most\n",
+                             patchPath, source, (unsigned)patch.windows, (unsigned long)patch.sourceBytes);
+        }
     }
     name = source + strlen(COOK_FOLDER);
     if (!CookScreen_Open())
@@ -266,27 +332,46 @@ int NativeXsdk_PrepareDisc(void)
     {
         CookScreen_Fail("CTR360 needs your disc image",
                         "Copy the .bin of your own Crash Team Racing disc (USA, SCUS-94426) into this folder, beside "
-                        "default.xex, and start CTR360 again. It is converted here, on the console, once. A .bin "
-                        "patched to CTR Unlimited 1.0.0 converts too, and plays as CTR Unlimited.\n"
+                        "default.xex, and start CTR360 again. It is converted here, on the console, once. For CTR "
+                        "Unlimited 1.0.0, put its patch (CTR_UNLIMITED_V1.0.0.xdelta) beside the .bin as well: it is "
+                        "applied as the .bin converts. A .bin already patched converts too.\n"
                         "A PC can convert it instead, with the converter in the CTR360-Xbox360 zip.");
     }
-    if (bytes != recipe.imageBytes && bytes != unlimited.imageBytes)
+    if (bytes != retailBytes && bytes != unlimited.imageBytes)
     {
         snprintf(body, sizeof(body),
                  "%s is %lu bytes, so it isn't an image of the USA disc (SCUS-94426): that is a .bin of %lu bytes, "
                  "dumped with 2352-byte sectors (%lu once patched to CTR Unlimited 1.0.0). It was left as it is.",
-                 name, (unsigned long)bytes, (unsigned long)recipe.imageBytes, (unsigned long)unlimited.imageBytes);
+                 name, (unsigned long)bytes, (unsigned long)retailBytes, (unsigned long)unlimited.imageBytes);
         CookScreen_Fail("This disc image can't be used", body);
     }
+    if (patchData == NULL && otherPatch[0] != 0)
+    {
+        snprintf(body, sizeof(body),
+                 "%s isn't CTR Unlimited 1.0.0's patch (CTR_UNLIMITED_V1.0.0.xdelta), the one CTR360 applies to the "
+                 "USA disc's .bin. Take it out of this folder to convert the game as it is, or put that patch in its "
+                 "place. Nothing was changed.",
+                 otherPatch);
+        CookScreen_Fail("This patch can't be used", body);
+    }
     mkdir("game:/assets", 0777);
-    snprintf(progress.body, sizeof(progress.body),
-             "%s becomes assets\\ctr-u.bin. This happens once and takes a few minutes: keep the console on. "
-             "Then %s is deleted and the game starts.",
-             name, name);
+    if (patchData != NULL)
+        snprintf(progress.body, sizeof(progress.body),
+                 "%s, with %s applied, becomes assets\\ctr-u.bin: CTR Unlimited. This happens once and takes a few "
+                 "minutes: keep the console on. Then both files are deleted and the game starts.",
+                 name, patchName);
+    else
+        snprintf(progress.body, sizeof(progress.body),
+                 "%s becomes assets\\ctr-u.bin. This happens once and takes a few minutes: keep the console on. "
+                 "Then %s is deleted and the game starts.",
+                 name, name);
     progress.startMs = progress.lastMs = GetTickCount();
     CookScreen_Progress(&progress, 0, recipe.imageBytes / 2352);
     Platform_LogWarn("[disc] converting %s\n", source);
-    result = NativeDiscCook_Convert(&recipe, source, COOK_PART, CookScreen_Progress, &progress);
+    if (patchData != NULL)
+        result = NativeDiscCook_ConvertPatched(&recipe, &patch, source, COOK_PART, CookScreen_Progress, &progress);
+    else result = NativeDiscCook_Convert(&recipe, source, COOK_PART, CookScreen_Progress, &progress);
+    free(patchData);
     if (result == NATIVE_DISC_COOK_OK && rename(COOK_PART, COOK_IMAGE) != 0)
     {
         unlink(COOK_PART);
@@ -294,16 +379,38 @@ int NativeXsdk_PrepareDisc(void)
     }
     Platform_LogWarn("[disc] conversion of %s: result %d in %lu ms\n", source, result,
                      (unsigned long)(GetTickCount() - progress.startMs));
+    if (patchName != NULL)
+        Platform_LogWarn("[disc] %s applied: %u reads of 256 KB from the image\n", patchName, (unsigned)patch.sourceBlocksRead);
     switch (result)
     {
     case NATIVE_DISC_COOK_OK:
         break;
     case NATIVE_DISC_COOK_MISMATCH:
+        if (patchName != NULL)
+        {
+            snprintf(body, sizeof(body),
+                     "%s with %s applied didn't come out as CTR Unlimited 1.0.0's image. Both were left as they are. "
+                     "A clean dump of the USA disc (SCUS-94426) with that patch converts.",
+                     name, patchName);
+            CookScreen_Fail("This disc image can't be used", body);
+        }
         snprintf(body, sizeof(body),
                  "%s has the size of the USA disc%s but not its data, so the copy didn't come out as the game "
                  "needs it. %s was left as it is. A clean dump of the disc converts, here or on a PC.",
                  name, recipe.imageBytes == unlimited.imageBytes ? " patched to CTR Unlimited 1.0.0" : "", name);
         CookScreen_Fail("This disc image can't be used", body);
+        break;
+    case NATIVE_DISC_COOK_PATCH_SOURCE:
+        snprintf(body, sizeof(body),
+                 "%s isn't the image %s was made for: that is a clean dump of the USA disc (SCUS-94426), dumped with "
+                 "2352-byte sectors. Both were left as they are.",
+                 name, patchName != NULL ? patchName : "the patch");
+        CookScreen_Fail("This disc image can't be used", body);
+        break;
+    case NATIVE_DISC_COOK_BAD_PATCH:
+        snprintf(body, sizeof(body), "%s is damaged: part of it doesn't read as a patch. It and %s were left as they are.",
+                 patchName != NULL ? patchName : "The patch", name);
+        CookScreen_Fail("The patch couldn't be applied", body);
         break;
     case NATIVE_DISC_COOK_READ_FAILED:
         snprintf(body, sizeof(body), "%s couldn't be read to the end. It was left as it is.", name);
@@ -319,8 +426,9 @@ int NativeXsdk_PrepareDisc(void)
         CookScreen_Fail("This copy of CTR360 is damaged", "Its disc conversion data is damaged. Install CTR360 again.");
         break;
     }
-    /* The image is in place: the .bin and a .cue of the same name go. */
+    /* The image is in place: the .bin, a .cue of the same name and the patch go. */
     unlink(source);
+    if (patchName != NULL) unlink(patchPath);
     snprintf(cue, sizeof(cue), "%.*s.cue", (int)(strlen(source) - 4), source);
     unlink(cue);
     snprintf(cue, sizeof(cue), "%.*s.CUE", (int)(strlen(source) - 4), source);

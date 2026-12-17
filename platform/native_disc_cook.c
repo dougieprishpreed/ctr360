@@ -318,26 +318,347 @@ static int DiscCook_WriteAll(int file, const unsigned char *at, size_t length)
     return 1;
 }
 
-int NativeDiscCook_Convert(const struct NativeDiscCookRecipe *recipe, const char *source, const char *destination,
-                           NativeDiscCookProgress progress, void *context)
+/* --- xdelta3 patches: RFC 3284 VCDIFF --- */
+
+enum
+{
+    DISC_PATCH_NOOP = 0,
+    DISC_PATCH_ADD,
+    DISC_PATCH_RUN,
+    DISC_PATCH_COPY,
+    DISC_PATCH_WINDOW_MAX = 64 << 20,  /* xdelta3 makes 8 MB windows */
+    DISC_PATCH_BLOCK = 256 << 10,      /* source reads */
+    DISC_PATCH_BLOCKS = 256,           /* 64 MB of them held: CTR Unlimited's patch then reads each block of the USA image it uses once (577 MB; 32 MB: 1124) */
+    DISC_PATCH_NEAR = 4,
+    DISC_PATCH_SAME = 3 * 256,
+};
+
+/* RFC 3284 section 5.6: the default code table (type, size, mode for two instructions). */
+static unsigned char s_discPatchCode[256][6];
+
+static void DiscPatch_BuildCodeTable(void)
+{
+    int n = 0;
+    if (s_discPatchCode[0][0] == DISC_PATCH_RUN) return;
+    memset(s_discPatchCode, 0, sizeof(s_discPatchCode));
+#define DISC_PATCH_CODE(t1, s1, m1, t2, s2, m2)                                                                        \
+    do                                                                                                               \
+    {                                                                                                                \
+        unsigned char *entry_ = s_discPatchCode[n++];                                                                \
+        entry_[0] = (t1), entry_[1] = (s1), entry_[2] = (m1), entry_[3] = (t2), entry_[4] = (s2), entry_[5] = (m2);  \
+    } while (0)
+    DISC_PATCH_CODE(DISC_PATCH_RUN, 0, 0, DISC_PATCH_NOOP, 0, 0);
+    for (int s = 0; s < 18; s++) DISC_PATCH_CODE(DISC_PATCH_ADD, s, 0, DISC_PATCH_NOOP, 0, 0);
+    for (int m = 0; m < 9; m++)
+    {
+        DISC_PATCH_CODE(DISC_PATCH_COPY, 0, m, DISC_PATCH_NOOP, 0, 0);
+        for (int s = 4; s < 19; s++) DISC_PATCH_CODE(DISC_PATCH_COPY, s, m, DISC_PATCH_NOOP, 0, 0);
+    }
+    for (int m = 0; m < 6; m++)
+        for (int a = 1; a < 5; a++)
+            for (int c = 4; c < 7; c++) DISC_PATCH_CODE(DISC_PATCH_ADD, a, 0, DISC_PATCH_COPY, c, m);
+    for (int m = 6; m < 9; m++)
+        for (int a = 1; a < 5; a++) DISC_PATCH_CODE(DISC_PATCH_ADD, a, 0, DISC_PATCH_COPY, 4, m);
+    for (int m = 0; m < 9; m++) DISC_PATCH_CODE(DISC_PATCH_COPY, 4, m, DISC_PATCH_ADD, 1, 0);
+#undef DISC_PATCH_CODE
+}
+
+static int DiscPatch_Number(const unsigned char **at, const unsigned char *end, uint64_t *value)
+{
+    uint64_t v = 0;
+    unsigned char c;
+    int digits = 0;
+    do
+    {
+        if (*at >= end || ++digits > 9) return 0;
+        c = *(*at)++;
+        v = (v << 7) | (c & 0x7f);
+    } while (c & 0x80);
+    *value = v;
+    return 1;
+}
+
+struct DiscPatchWindow
+{
+    uint64_t segmentBytes, segmentAt;
+    uint32_t targetBytes, adler;
+    int fromSource, hasAdler;
+    const unsigned char *data, *dataEnd, *inst, *instEnd, *addr, *addrEnd, *next;
+};
+
+/* A window's header and its sections' bounds; 0 when it isn't one this reads. */
+static int DiscPatch_Window(const unsigned char *at, const unsigned char *end, struct DiscPatchWindow *w)
+{
+    uint64_t deltaBytes, targetBytes, dataBytes, instBytes, addrBytes;
+    unsigned char indicator;
+    if (at >= end) return 0;
+    indicator = *at++;
+    /* VCD_SOURCE 1, VCD_TARGET 2 (a segment of the output before: not made by xdelta3's defaults), VCD_ADLER32 4 */
+    if ((indicator & ~5u) != 0) return 0;
+    memset(w, 0, sizeof(*w));
+    w->fromSource = indicator & 1;
+    w->hasAdler = (indicator & 4) != 0;
+    if (w->fromSource &&
+        (!DiscPatch_Number(&at, end, &w->segmentBytes) || !DiscPatch_Number(&at, end, &w->segmentAt))) return 0;
+    if (!DiscPatch_Number(&at, end, &deltaBytes) || deltaBytes > (uint64_t)(end - at)) return 0;
+    end = at + deltaBytes;
+    if (!DiscPatch_Number(&at, end, &targetBytes) || targetBytes == 0 || targetBytes > DISC_PATCH_WINDOW_MAX) return 0;
+    w->targetBytes = (uint32_t)targetBytes;
+    /* no section compressed (xdelta3 -S none: its default for these) */
+    if (at >= end || *at++ != 0) return 0;
+    if (!DiscPatch_Number(&at, end, &dataBytes) || !DiscPatch_Number(&at, end, &instBytes) ||
+        !DiscPatch_Number(&at, end, &addrBytes)) return 0;
+    if (w->hasAdler)
+    {
+        if (end - at < 4) return 0;
+        w->adler = ((uint32_t)at[0] << 24) | ((uint32_t)at[1] << 16) | ((uint32_t)at[2] << 8) | at[3];
+        at += 4;
+    }
+    if (dataBytes > (uint64_t)(end - at)) return 0;
+    w->data = at;
+    w->dataEnd = at += dataBytes;
+    if (instBytes > (uint64_t)(end - at)) return 0;
+    w->inst = at;
+    w->instEnd = at += instBytes;
+    if (addrBytes != (uint64_t)(end - at)) return 0;
+    w->addr = at;
+    w->addrEnd = w->next = at + addrBytes;
+    return 1;
+}
+
+int NativeDiscCook_OpenPatch(struct NativeDiscCookPatch *patch, const void *bytes, size_t length)
+{
+    const unsigned char *at = (const unsigned char *)bytes, *end = at + length;
+    struct DiscPatchWindow w;
+    uint64_t appBytes;
+    memset(patch, 0, sizeof(*patch));
+    if (length < 5 || at[0] != 0xd6 || at[1] != 0xc3 || at[2] != 0xc4 || at[3] != 0) return 0;
+    /* VCD_DECOMPRESS 1 and VCD_CODETABLE 2 aren't read; VCD_APPHEADER 4 is skipped */
+    if ((at[4] & ~4u) != 0) return 0;
+    at += 5;
+    if (at[-1] & 4)
+    {
+        if (!DiscPatch_Number(&at, end, &appBytes) || appBytes > (uint64_t)(end - at)) return 0;
+        at += appBytes;
+    }
+    patch->bytes = (const unsigned char *)bytes;
+    patch->end = end;
+    patch->firstWindow = at;
+    while (at < end)
+    {
+        if (!DiscPatch_Window(at, end, &w)) return 0;
+        if (w.fromSource && w.segmentAt + w.segmentBytes > patch->sourceBytes) patch->sourceBytes = w.segmentAt + w.segmentBytes;
+        if (w.targetBytes > patch->largestWindow) patch->largestWindow = w.targetBytes;
+        patch->targetBytes += w.targetBytes;
+        patch->windows++;
+        at = w.next;
+    }
+    return patch->windows > 0;
+}
+
+static uint32_t DiscPatch_Adler32(const unsigned char *at, size_t length)
+{
+    uint32_t a = 1, b = 0;
+    while (length > 0)
+    {
+        size_t n = length < 5552 ? length : 5552;
+        length -= n;
+        while (n--)
+        {
+            a += *at++;
+            b += a;
+        }
+        a %= 65521;
+        b %= 65521;
+    }
+    return (b << 16) | a;
+}
+
+/* What the conversion reads: the image itself, or the patch's output over it. */
+struct DiscCookInput
+{
+    int file;
+    const struct NativeDiscCookPatch *patch;
+    const unsigned char *next; /* the window after the one held */
+    unsigned char *window;     /* the window made */
+    uint32_t windowBytes, windowAt;
+    uint64_t sourceBytes;
+    unsigned char *blocks; /* source blocks held, by block number modulo DISC_PATCH_BLOCKS */
+    uint32_t blockTag[DISC_PATCH_BLOCKS];
+    uint32_t blocksRead;
+    int failure;
+};
+
+static int DiscCook_ReadAll(int file, unsigned char *at, size_t length);
+
+/* length bytes of the source from at, through the block cache */
+static int DiscPatch_Source(struct DiscCookInput *in, uint64_t at, unsigned char *out, uint64_t length)
+{
+    while (length > 0)
+    {
+        uint64_t block = at / DISC_PATCH_BLOCK;
+        uint32_t slot = (uint32_t)(block % DISC_PATCH_BLOCKS), offset = (uint32_t)(at % DISC_PATCH_BLOCK);
+        uint64_t start = block * DISC_PATCH_BLOCK;
+        uint32_t valid = in->sourceBytes - start < DISC_PATCH_BLOCK ? (uint32_t)(in->sourceBytes - start) : DISC_PATCH_BLOCK;
+        uint32_t n = length < DISC_PATCH_BLOCK - offset ? (uint32_t)length : DISC_PATCH_BLOCK - offset;
+        unsigned char *held = in->blocks + (size_t)slot * DISC_PATCH_BLOCK;
+        if (at >= in->sourceBytes || offset + n > valid)
+        {
+            in->failure = NATIVE_DISC_COOK_BAD_PATCH;
+            return 0;
+        }
+        if (in->blockTag[slot] != (uint32_t)block + 1)
+        {
+            if (lseek(in->file, (off_t)start, SEEK_SET) != (off_t)start || !DiscCook_ReadAll(in->file, held, valid))
+            {
+                in->failure = NATIVE_DISC_COOK_READ_FAILED;
+                return 0;
+            }
+            in->blockTag[slot] = (uint32_t)block + 1;
+            in->blocksRead++;
+        }
+        memcpy(out, held + offset, n);
+        out += n;
+        at += n;
+        length -= n;
+    }
+    return 1;
+}
+
+/* Makes the next window of the patch's output. */
+static int DiscPatch_Decode(struct DiscCookInput *in)
+{
+    struct DiscPatchWindow w;
+    uint64_t near[DISC_PATCH_NEAR] = {0}, same[DISC_PATCH_SAME];
+    const unsigned char *data, *inst, *addr;
+    unsigned char *t = in->window;
+    uint32_t made = 0;
+    int nearNext = 0;
+
+    if (!DiscPatch_Window(in->next, in->patch->end, &w) || w.targetBytes > in->patch->largestWindow)
+    {
+        in->failure = NATIVE_DISC_COOK_BAD_PATCH;
+        return 0;
+    }
+    memset(same, 0, sizeof(same));
+    data = w.data;
+    inst = w.inst;
+    addr = w.addr;
+    while (inst < w.instEnd)
+    {
+        const unsigned char *code = s_discPatchCode[*inst++];
+        for (int half = 0; half < 2; half++)
+        {
+            int type = code[half * 3], mode = code[half * 3 + 2];
+            uint64_t size = code[half * 3 + 1], a, here;
+            if (type == DISC_PATCH_NOOP) continue;
+            if (size == 0 && !DiscPatch_Number(&inst, w.instEnd, &size)) goto bad;
+            if (size > w.targetBytes - made) goto bad;
+            if (type == DISC_PATCH_ADD)
+            {
+                if (size > (uint64_t)(w.dataEnd - data)) goto bad;
+                memcpy(t + made, data, (size_t)size);
+                data += size;
+            }
+            else if (type == DISC_PATCH_RUN)
+            {
+                if (data >= w.dataEnd) goto bad;
+                memset(t + made, *data++, (size_t)size);
+            }
+            else
+            {
+                uint64_t v, fromSource;
+                here = w.segmentBytes + made;
+                if (mode >= 2 + DISC_PATCH_NEAR)
+                {
+                    if (addr >= w.addrEnd) goto bad;
+                    a = same[(mode - 2 - DISC_PATCH_NEAR) * 256 + *addr++];
+                }
+                else
+                {
+                    if (!DiscPatch_Number(&addr, w.addrEnd, &v)) goto bad;
+                    if (mode == 0) a = v;
+                    else if (mode == 1)
+                    {
+                        if (v > here) goto bad;
+                        a = here - v;
+                    }
+                    else a = near[mode - 2] + v;
+                }
+                if (a >= here) goto bad;
+                near[nearNext] = a;
+                nearNext = (nearNext + 1) % DISC_PATCH_NEAR;
+                same[a % DISC_PATCH_SAME] = a;
+                /* from the source segment, then from this window's output (which may run on into itself) */
+                fromSource = a < w.segmentBytes ? (w.segmentBytes - a < size ? w.segmentBytes - a : size) : 0;
+                if (fromSource > 0 && !DiscPatch_Source(in, w.segmentAt + a, t + made, fromSource)) return 0;
+                if (fromSource < size)
+                {
+                    uint32_t from = (uint32_t)(a + fromSource - w.segmentBytes), to = made + (uint32_t)fromSource;
+                    uint32_t n = (uint32_t)(size - fromSource);
+                    if (from + n <= to) memcpy(t + to, t + from, n);
+                    else
+                        for (uint32_t k = 0; k < n; k++) t[to + k] = t[from + k];
+                }
+            }
+            made += (uint32_t)size;
+        }
+    }
+    if (made != w.targetBytes) goto bad;
+    if (w.hasAdler && DiscPatch_Adler32(t, made) != w.adler)
+    {
+        in->failure = NATIVE_DISC_COOK_PATCH_SOURCE;
+        return 0;
+    }
+    in->windowBytes = made;
+    in->windowAt = 0;
+    in->next = w.next;
+    return 1;
+bad:
+    in->failure = NATIVE_DISC_COOK_BAD_PATCH;
+    return 0;
+}
+
+static int DiscCook_Input(struct DiscCookInput *in, unsigned char *at, size_t length)
+{
+    if (in->patch == NULL)
+    {
+        if (DiscCook_ReadAll(in->file, at, length)) return 1;
+        in->failure = NATIVE_DISC_COOK_READ_FAILED;
+        return 0;
+    }
+    while (length > 0)
+    {
+        uint32_t n;
+        if (in->windowAt == in->windowBytes)
+        {
+            if (in->next >= in->patch->end)
+            {
+                in->failure = NATIVE_DISC_COOK_BAD_PATCH;
+                return 0;
+            }
+            if (!DiscPatch_Decode(in)) return 0;
+        }
+        n = in->windowBytes - in->windowAt < length ? in->windowBytes - in->windowAt : (uint32_t)length;
+        memcpy(at, in->window + in->windowAt, n);
+        in->windowAt += n;
+        at += n;
+        length -= n;
+    }
+    return 1;
+}
+
+static int DiscCook_Run(const struct NativeDiscCookRecipe *recipe, struct DiscCookInput *input, const char *destination,
+                        NativeDiscCookProgress progress, void *context)
 {
     struct DiscCookCursor cursor;
-    struct stat info;
     const uint32_t sectors = recipe->imageBytes / DISC_COOK_SECTOR;
     uint32_t done = 0, readSectors = 0, carried = 0, crc = 0;
     unsigned char *buffer;
-    int in, out, result = NATIVE_DISC_COOK_OK;
+    int out, result = NATIVE_DISC_COOK_OK;
 
-    if (stat(source, &info) != 0) return NATIVE_DISC_COOK_READ_FAILED;
-    if ((uint64_t)info.st_size != recipe->imageBytes) return NATIVE_DISC_COOK_WRONG_SIZE;
-    in = open(source, O_RDONLY | O_BINARY);
-    if (in < 0) return NATIVE_DISC_COOK_READ_FAILED;
     out = open(destination, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0644);
-    if (out < 0)
-    {
-        close(in);
-        return NATIVE_DISC_COOK_WRITE_FAILED;
-    }
+    if (out < 0) return NATIVE_DISC_COOK_WRITE_FAILED;
     buffer = malloc((size_t)(DISC_COOK_CHUNK_SECTORS + 1) * DISC_COOK_SECTOR);
     memset(&cursor, 0, sizeof(cursor));
     cursor.at = recipe->bytes + DISC_COOK_HEADER_BYTES;
@@ -348,9 +669,9 @@ int NativeDiscCook_Convert(const struct NativeDiscCookRecipe *recipe, const char
         uint32_t want = sectors - readSectors < DISC_COOK_CHUNK_SECTORS ? sectors - readSectors : DISC_COOK_CHUNK_SECTORS;
         uint32_t held, writeSectors;
         int state, last;
-        if (!DiscCook_ReadAll(in, buffer + (size_t)carried * DISC_COOK_SECTOR, (size_t)want * DISC_COOK_SECTOR))
+        if (!DiscCook_Input(input, buffer + (size_t)carried * DISC_COOK_SECTOR, (size_t)want * DISC_COOK_SECTOR))
         {
-            result = NATIVE_DISC_COOK_READ_FAILED;
+            result = input->failure;
             break;
         }
         readSectors += want;
@@ -379,13 +700,88 @@ int NativeDiscCook_Convert(const struct NativeDiscCookRecipe *recipe, const char
         if (progress != NULL) progress(context, done, sectors);
     }
     free(buffer);
-    close(in);
     if (result == NATIVE_DISC_COOK_OK && fsync(out) != 0) result = NATIVE_DISC_COOK_WRITE_FAILED;
     if (close(out) != 0 && result == NATIVE_DISC_COOK_OK) result = NATIVE_DISC_COOK_WRITE_FAILED;
     if (result == NATIVE_DISC_COOK_OK && cursor.runs != recipe->runs) result = NATIVE_DISC_COOK_BAD_RECIPE;
     if (result == NATIVE_DISC_COOK_OK && crc != recipe->crc) result = NATIVE_DISC_COOK_MISMATCH;
     if (result != NATIVE_DISC_COOK_OK) unlink(destination);
     return result;
+}
+
+int NativeDiscCook_Convert(const struct NativeDiscCookRecipe *recipe, const char *source, const char *destination,
+                           NativeDiscCookProgress progress, void *context)
+{
+    struct DiscCookInput input;
+    struct stat info;
+    int result;
+    if (stat(source, &info) != 0) return NATIVE_DISC_COOK_READ_FAILED;
+    if ((uint64_t)info.st_size != recipe->imageBytes) return NATIVE_DISC_COOK_WRONG_SIZE;
+    memset(&input, 0, sizeof(input));
+    input.file = open(source, O_RDONLY | O_BINARY);
+    if (input.file < 0) return NATIVE_DISC_COOK_READ_FAILED;
+    result = DiscCook_Run(recipe, &input, destination, progress, context);
+    close(input.file);
+    return result;
+}
+
+int NativeDiscCook_ConvertPatched(const struct NativeDiscCookRecipe *recipe, struct NativeDiscCookPatch *patch,
+                                  const char *source, const char *destination, NativeDiscCookProgress progress,
+                                  void *context)
+{
+    struct DiscCookInput *input;
+    struct stat info;
+    int result;
+    if (patch->targetBytes != recipe->imageBytes) return NATIVE_DISC_COOK_WRONG_SIZE;
+    if (stat(source, &info) != 0) return NATIVE_DISC_COOK_READ_FAILED;
+    if ((uint64_t)info.st_size < patch->sourceBytes) return NATIVE_DISC_COOK_WRONG_SIZE;
+    DiscPatch_BuildCodeTable();
+    input = (struct DiscCookInput *)calloc(1, sizeof(*input));
+    if (input == NULL) return NATIVE_DISC_COOK_READ_FAILED;
+    input->patch = patch;
+    input->next = patch->firstWindow;
+    input->sourceBytes = (uint64_t)info.st_size;
+    input->window = (unsigned char *)malloc(patch->largestWindow);
+    input->blocks = (unsigned char *)malloc((size_t)DISC_PATCH_BLOCKS * DISC_PATCH_BLOCK);
+    input->file = open(source, O_RDONLY | O_BINARY);
+    if (input->window == NULL || input->blocks == NULL || input->file < 0) result = NATIVE_DISC_COOK_READ_FAILED;
+    else result = DiscCook_Run(recipe, input, destination, progress, context);
+    /* every window used */
+    if (result == NATIVE_DISC_COOK_OK && (input->next != patch->end || input->windowAt != input->windowBytes))
+    {
+        unlink(destination);
+        result = NATIVE_DISC_COOK_BAD_PATCH;
+    }
+    patch->sourceBlocksRead = input->blocksRead;
+    if (input->file >= 0) close(input->file);
+    free(input->window);
+    free(input->blocks);
+    free(input);
+    return result;
+}
+
+int NativeDiscCook_FindPatch(const char *folder, int index, char *out, size_t outBytes, uint64_t *bytes)
+{
+    DIR *dir;
+    struct dirent *entry;
+    struct stat info;
+    char path[512];
+    int found = 0;
+    dir = opendir(folder);
+    if (dir == NULL) return 0;
+    while ((entry = readdir(dir)) != NULL)
+    {
+        size_t length = strlen(entry->d_name);
+        if (length < 8 || strcasecmp(entry->d_name + length - 7, ".xdelta") != 0) continue;
+        if ((size_t)snprintf(path, sizeof(path), "%s%s", folder, entry->d_name) >= sizeof(path)) continue;
+        if (stat(path, &info) != 0 || !S_ISREG(info.st_mode) || strlen(path) >= outBytes) continue;
+        if (index-- > 0) continue;
+        strcpy(out, path);
+        *bytes = (uint64_t)info.st_size;
+        found = 1;
+        break;
+    }
+    closedir(dir);
+    return found;
 }
 
 int NativeDiscCook_FindImage(const char *folder, uint64_t imageBytes, char *out, size_t outBytes, uint64_t *bytes)

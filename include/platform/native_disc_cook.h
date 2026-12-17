@@ -15,6 +15,18 @@ enum NativeDiscCookResult
     NATIVE_DISC_COOK_READ_FAILED,
     NATIVE_DISC_COOK_WRITE_FAILED,
     NATIVE_DISC_COOK_MISMATCH, /* converted, but not into the image the recipe makes */
+    NATIVE_DISC_COOK_BAD_PATCH, /* the patch is damaged */
+    NATIVE_DISC_COOK_PATCH_SOURCE, /* the image isn't the one the patch was made against (a window's Adler-32) */
+};
+
+/* An xdelta3 patch (VCDIFF, RFC 3284) held in memory. */
+struct NativeDiscCookPatch
+{
+    const unsigned char *bytes, *end, *firstWindow;
+    uint64_t targetBytes; /* what it makes */
+    uint64_t sourceBytes; /* the furthest byte of the source it reads */
+    uint32_t windows, largestWindow;
+    uint32_t sourceBlocksRead; /* 256 KB reads of the source: NativeDiscCook_ConvertPatched counts them */
 };
 
 struct NativeDiscCookRecipe
@@ -30,6 +42,19 @@ int NativeDiscCook_OpenRecipe(struct NativeDiscCookRecipe *recipe, const void *b
 /* Writes destination from source, then checks it whole; removes it unless the result is OK. */
 int NativeDiscCook_Convert(const struct NativeDiscCookRecipe *recipe, const char *source, const char *destination,
                            NativeDiscCookProgress progress, void *context);
+/* An xdelta3 patch as xdelta3 writes it by default: RFC 3284 VCDIFF with an application header and an Adler-32
+ * per window, no secondary compressor, no code table of its own, windows copying from the source. 1 when it is
+ * one, its windows walked (sizes in the struct); 0 otherwise. */
+int NativeDiscCook_OpenPatch(struct NativeDiscCookPatch *patch, const void *bytes, size_t length);
+/* NativeDiscCook_Convert of the patch's output: source is the image the patch was made against; the patch is
+ * applied as the source is read, a window (8 MB in xdelta3's patches) at a time, and only the parts of the
+ * source its copies use are read. */
+int NativeDiscCook_ConvertPatched(const struct NativeDiscCookRecipe *recipe, struct NativeDiscCookPatch *patch,
+                                  const char *source, const char *destination, NativeDiscCookProgress progress,
+                                  void *context);
+/* The index-th file in folder named *.xdelta in any case (directory order): folder + name in out, and its size.
+ * 0 if there is none. */
+int NativeDiscCook_FindPatch(const char *folder, int index, char *out, size_t outBytes, uint64_t *bytes);
 /* A file in folder (ending in a separator) named *.bin in any case, preferring one of imageBytes: folder + name
  * in out, and its size. 0 if there is none. */
 int NativeDiscCook_FindImage(const char *folder, uint64_t imageBytes, char *out, size_t outBytes, uint64_t *bytes);

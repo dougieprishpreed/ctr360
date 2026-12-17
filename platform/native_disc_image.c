@@ -13,6 +13,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(CTR_XSDK)
+#include <fcntl.h>
+#include <unistd.h>
+/* The image again, unbuffered: one sector is one USB request of its size.
+ * Through the 64 KB stdio buffer each lone sector (an XA voice line's, read
+ * at its channel's stride) refilled the whole buffer. */
+static int s_nativeDiscImageDirect = -1;
+#endif
 
 #define NATIVE_DISC_IMAGE_PATH_MAX          1024
 #define NATIVE_DISC_IMAGE_BIN_PATH          "ctr-u.bin"
@@ -368,6 +376,13 @@ int NativeDiscImage_Init(const char *assetsDir)
 		fclose(s_nativeDiscImageFile);
 		s_nativeDiscImageFile = NULL;
 	}
+#if defined(CTR_XSDK)
+	if (s_nativeDiscImageDirect >= 0)
+	{
+		close(s_nativeDiscImageDirect);
+		s_nativeDiscImageDirect = -1;
+	}
+#endif
 
 	if ((assetsDir == NULL) || !NativeDiscImage_FindHostImagePath(path, sizeof(path), NativeStr8_FromCString(assetsDir)))
 	{
@@ -396,6 +411,7 @@ int NativeDiscImage_Init(const char *assetsDir)
 		 * at about 4 MB/s. A 64 KB buffer takes a batch in one or two. */
 		static char s_nativeDiscImageBuffer[64 * 1024];
 		setvbuf(s_nativeDiscImageFile, s_nativeDiscImageBuffer, _IOFBF, sizeof(s_nativeDiscImageBuffer));
+		s_nativeDiscImageDirect = open(path, O_RDONLY);
 	}
 #endif
 
@@ -533,6 +549,32 @@ int NativeDiscImage_ReadDataSectors(const struct NativeDiscImageFile *file, u32 
 	}
 
 	return 1;
+}
+
+int NativeDiscImage_ReadRawSector1(const struct NativeDiscImageFile *file, u32 sector, void *dst)
+{
+#if defined(CTR_XSDK)
+	u8 raw[NATIVE_DISC_IMAGE_RAW_SECTOR_SIZE];
+	u64 offset;
+	if ((file == NULL) || (dst == NULL) || (s_nativeDiscImageDirect < 0))
+	{
+		return NativeDiscImage_ReadRawSectors(file, sector, 1, dst);
+	}
+	if (sector >= NativeDiscImage_RawSectorCount(file->size))
+	{
+		return 0;
+	}
+	offset = ((u64)file->lba + sector) * NATIVE_DISC_IMAGE_RAW_SECTOR_SIZE;
+	if ((offset > (u64)LONG_MAX) || (lseek(s_nativeDiscImageDirect, (off_t)offset, SEEK_SET) != (off_t)offset) ||
+	    (read(s_nativeDiscImageDirect, raw, sizeof(raw)) != (ssize_t)sizeof(raw)) || !NativeDiscImage_CheckRawSectorHeader(raw))
+	{
+		return 0;
+	}
+	memcpy(dst, raw + NATIVE_DISC_IMAGE_MODE2_USER_OFFSET, NATIVE_DISC_IMAGE_MODE2_USER_SIZE);
+	return 1;
+#else
+	return NativeDiscImage_ReadRawSectors(file, sector, 1, dst);
+#endif
 }
 
 int NativeDiscImage_ReadRawSectors(const struct NativeDiscImageFile *file, u32 sector, u32 sectorCount, void *dst)

@@ -28,6 +28,11 @@ void NativeRenderer_Clear(int x, int y, int w, int h, u8 r, u8 g, u8 b);
 void NativeRenderer_ClearVRAM(int x, int y, int w, int h, u8 r, u8 g, u8 b);
 void NativeRenderer_CopyVRAM(u16 *src, int x, int y, int w, int h, int dstX, int dstY);
 void NativeRenderer_ReadVRAM(u16 *dst, int x, int y, int dstW, int dstH);
+#if defined(CTR_XSDK) && !defined(CTR_BEHOST)
+/* The pixels of a rectangle as the GPU's VRAM image holds them (pending CPU writes go up first; a whole-image
+ * copy back, ~0.1 s): for load-time checks only. */
+int NativeRenderer_ReadVRAMFromGPU(u16 *dst, int x, int y, int w, int h);
+#endif
 void NativeRenderer_UpdateVRAM(void);
 int NativeRenderer_GetVRAMStateSize(void);
 int NativeRenderer_CaptureVRAMState(void *dst, int dstSize);

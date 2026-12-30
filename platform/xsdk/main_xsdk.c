@@ -105,6 +105,33 @@ static void Xsdk_ReadInterlaceVariant(void)
 }
 #endif
 
+/* The kernel forgets a title's video mode override when the title ends, but
+ * leaves the output in that mode; a D3D title sets the output back to the
+ * kernel's mode as its device starts. xsdk at our pin doesn't, so after a title
+ * that left the output in another mode the display opened for the mode the
+ * kernel reports, no vblank came and the title hung (seen on Balatro360, over
+ * HDMI at 480p and VGA at 1024x768; the same call as there and in
+ * xenosworks/xsdk#22). The 0x40000000 flag stays as the output has it. */
+static void Xsdk_TakeKernelVideoMode(void)
+{
+	enum
+	{
+		REG_VIEWPORT_SIZE = 0x1961, // AVIVO_D1MODE_VIEWPORT_SIZE
+		REG_MODE_FLAG = 0x1E4E,
+	};
+	volatile uint32_t *const regs = (volatile uint32_t *)0x7FC80000;
+	const uint32_t before = regs[REG_VIEWPORT_SIZE];
+	uint32_t flags, result, after;
+
+	if (before == 0)
+		return; // no display controller
+	flags = (regs[REG_MODE_FLAG] & 1) ? 0x40000000u : 0u;
+	result = VdSetDisplayMode(flags);
+	after = regs[REG_VIEWPORT_SIZE];
+	Platform_Log("[display] VdSetDisplayMode(0x%08X) = 0x%08X, viewport %ux%u%s%ux%u\n", (unsigned)flags, (unsigned)result, (unsigned)(before >> 16),
+	             (unsigned)(before & 0xFFFF), before == after ? ", unchanged at " : ", now ", (unsigned)(after >> 16), (unsigned)(after & 0xFFFF));
+}
+
 int main(void)
 {
 	const char *basePath = "game:\\";
@@ -112,6 +139,7 @@ int main(void)
 
 	Platform_LogInit("ctr360");
 	Platform_InstallFaultHandler();
+	Xsdk_TakeKernelVideoMode();
 #ifdef XSDK_DISPLAY_HAS_INTERLACE_VARIANT
 	Xsdk_ReadInterlaceVariant();
 #endif

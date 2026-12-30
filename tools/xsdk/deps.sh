@@ -6,8 +6,10 @@
 #   XSDK=/opt/ctr360-xsdk/deps/xsdk ... tools/xsdk/build.sh
 #
 # Patches: xsdk-interlaced-output (from clover360: 1280x720 scaled onto 1080i and 480i outputs, which kept the
-# kernel's 640x480 and so failed vulkan4xenon's swapchain; progressive outputs write the same registers as before).
-# A patch already in the checkout is left as it is; one that no longer applies stops here.
+# kernel's 640x480 and so failed vulkan4xenon's swapchain; progressive outputs write the same registers as before) and
+# xsdk-sd-interlaced-output (from balatro360, on top of it: 480i and 576i, where the first one stopped the display, have
+# the kernel set the scaler, with the picture letterboxed by the output's window on a 4:3 screen; every scaled output
+# resets the window. Not seen on a 480i screen yet). apply_patches.sh adds the ones the checkout lacks.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SHARED=/opt/ctr360-xsdk/xsdk
@@ -26,9 +28,5 @@ if [ ! -d "$XSDK/.git" ]; then
     git clone -q https://github.com/xenosworks/xsdk.git "$XSDK"
   fi
 fi
-for p in "$ROOT"/tools/xsdk/patches/xsdk-*.patch; do
-  git -C "$XSDK" apply --reverse --check "$p" 2>/dev/null && continue
-  git -C "$XSDK" apply "$p" || { echo "$(basename "$p") no longer applies to xsdk $(git -C "$XSDK" rev-parse --short HEAD)" >&2; exit 1; }
-  echo "applied $(basename "$p")"
-done
+bash "$ROOT/tools/xsdk/apply_patches.sh" "$XSDK"
 make -C "$XSDK" -s -j"${JOBS:-1}" TOOLCHAIN="$TOOLCHAIN" build/libxsdk.a build/host/libxsc.so

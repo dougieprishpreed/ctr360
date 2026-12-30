@@ -26,7 +26,8 @@ jobs:
             curl xz-utils patch python3 cmake ninja-build git ca-certificates
 
       # The compiler, the pinned SDK checkouts and the shader compiler take
-      # most of the build time; the cache key follows the pins.
+      # most of the build time; the cache key follows the pins and the
+      # xsdk patches, which are in the cached checkout.
       - name: Restore pinned toolchain
         id: toolchain
         uses: actions/cache@v4
@@ -36,7 +37,7 @@ jobs:
             build-xsdk/deps/xsdk
             build-xsdk/deps/vulkan4xenon
             build-xsdk/glslang
-          key: xsdk-toolchain-v1-${{ runner.os }}-${{ hashFiles('tools/xsdk/bootstrap.sh') }}
+          key: xsdk-toolchain-v1-${{ runner.os }}-${{ hashFiles('tools/xsdk/bootstrap.sh', 'tools/xsdk/apply_patches.sh', 'tools/xsdk/patches/*.patch') }}
 
       - name: Build pinned toolchain
         if: steps.toolchain.outputs.cache-hit != 'true'

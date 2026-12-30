@@ -112,7 +112,8 @@ static int CookScreen_Open(void)
         xsdk_gpu_close();
         return 0;
     }
-    /* 64 columns at 720p; an interlaced output gets 640x480 and half the size. */
+    /* 64 columns at 720p, which every output gets where the scaler can be
+     * planned; the kernel's own 640x480 gets half the size. */
     cookScale = cookWidth >= 1280 ? 2 : 1;
     cookScreenOpen = 1;
     return 1;

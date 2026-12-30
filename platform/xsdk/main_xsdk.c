@@ -83,9 +83,10 @@
 #ifdef XSDK_DISPLAY_HAS_INTERLACE_VARIANT
 /* game:\interlace.txt, a console test hook: how 1280x720 is scaled onto a 1080i
  * or 480i output (xsdk/display.h, xsdk_display_interlace_variant), one number
- * such as 0x22. Read before anything opens the display (the disc conversion's
- * screen, the renderer). Without it the scaling follows the kernel's own there;
- * progressive outputs never read the setting. */
+ * such as 0x22; on 480i and 576i only 0x100 counts, the SDK's own two taps in
+ * place of the kernel's scaler set-up. Read before anything opens the display
+ * (the disc conversion's screen, the renderer). Without it the scaling follows
+ * the kernel's own there; progressive outputs never read the setting. */
 static void Xsdk_ReadInterlaceVariant(void)
 {
 	FILE *file = fopen("game:/interlace.txt", "rb");

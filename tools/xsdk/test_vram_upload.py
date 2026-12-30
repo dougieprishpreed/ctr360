@@ -10,7 +10,10 @@ GPU holds pixels the CPU lacks go up one at a time, so nothing stale lands
 between them; a CPU read uploads pending writes before it reads back; without
 rectangle uploads one readback keeps the written rectangle; copies within VRAM
 read back first. Uploading a bounding box of stale pixels, and a fallback that
-loses the rectangle, are rejected.
+loses the rectangle, are rejected. The fake GPU also fetches a texture of 16
+rows or fewer as the console's does, from the packed mip tail 16 rows on: the
+pause screen's 8-row strips and palette rows must land, and an upload that
+copies only the written rows is rejected.
 """
 import argparse, subprocess
 from pathlib import Path
@@ -22,7 +25,7 @@ def function(source, start):
     begin = source.index(start); op = source.index('{', begin); depth = 1; end = op + 1
     while depth: depth += (source[end] == '{') - (source[end] == '}'); end += 1
     return source[begin:end] + '\n'
-code = ''.join(function(s, name) for name in ('static void XvReadBack(', 'static void XvSyncCPU(', 'static void XvDirty(',
+code = s[s.index('enum { XV_UPLOAD_MIN_ROWS='):].split('\n', 1)[0] + '\n' + ''.join(function(s, name) for name in ('static void XvReadBack(', 'static void XvSyncCPU(', 'static void XvDirty(',
     'static void XvDirtyAll(', 'static void XvUploadAll(', 'static void XvUploadRect(', 'void NativeRenderer_UpdateVRAM(void)\n{'))
 code += s[s.index('void NativeRenderer_CopyVRAM('):s.index('\nvoid NativeRenderer_ReadVRAM(')]
 c = r'''
@@ -66,8 +69,9 @@ void vkCmdCopyBufferToImage(VkCommandBuffer c,VkBuffer b,VkImage image,VkImageLa
  /* vulkan4xenon's drawn_upload: a linear texture's 64-texel pitch, the 8-pixel grid. */
  unsigned pitch=r->bufferRowLength,w=r->imageExtent.width,h=r->imageExtent.height;
  assert(image==xv.upload.image && b==xv.uploadRows.buffer && pitch%64==0 && w%8==0 && h%8==0 && w<=pitch && w<=1024 && h<=512);
+ unsigned tail=h<=16?16:0; /* the packed mip tail: level 0 sits 16 rows on */
  for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
-  const u8 *in=xv.uploadRows.map+4*(y*pitch+x);uploadImage[y*1024+x]=(u16)(in[0]|in[1]<<8);
+  const u8 *in=xv.uploadRows.map+4*((y+tail)*pitch+x);uploadImage[y*1024+x]=(u16)(in[0]|in[1]<<8);
  }
  rectUploads++;
 }
@@ -109,6 +113,9 @@ int main(void){
  Same();assert(!readbacks && rectUploads==33);
  /* Slices side by side in one rectangle (retail MDEC strips): one upload. */
  Write(100,100,16,32,6);Write(100,100,16,32,7);NativeRenderer_UpdateVRAM();Same();assert(rectUploads==34);
+ /* Short writes: the pause screen's strips and two palettes a row apart. */
+ for(int k=0;k<27;k++){Draw(0,0,512,216,60+k);Write(512,k*8,128,8,70+k);NativeRenderer_UpdateVRAM();}
+ Write(176,256,16,1,98);Write(464,257,16,1,99);NativeRenderer_UpdateVRAM();Same();assert(rectUploads==62 || rectUploads==63);
  /* A CPU read: pending writes go up, then everything comes back. */
  Draw(200,300,64,64,8);Write(100,400,20,10,9);XvSyncCPU();
  Same();assert(!memcmp(xv.pixels,expected,sizeof(expected)) && readbacks==1 && !xv.vramCPUChanged && !xv.vramGPUChanged);
@@ -132,4 +139,7 @@ box = c.replace('if(xv.vramGPUChanged && !(x<=d[0]', 'if(0 && xv.vramGPUChanged 
 assert box != c and run(box, 'vram-upload-box').returncode != 0
 lost = c.replace('for(int row=0;row<h;row++)memcpy(xv.pixels+(y+row)*1024+x,xv.move+row*w,w*2);', '')
 assert lost != c and run(lost, 'vram-upload-lost').returncode != 0
+short = c.replace('if(rows<XV_UPLOAD_MIN_ROWS)rows=XV_UPLOAD_MIN_ROWS;', '')
+assert short != c and run(short, 'vram-upload-short').returncode != 0
+print('PASS: a copy as short as its 8-row strip, fetched from the packed mip tail, rejected')
 print('PASS: a bounding box of stale pixels between writes, and a fallback readback that loses the rectangle, rejected')

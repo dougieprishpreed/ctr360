@@ -552,7 +552,11 @@ void UI_VsQuipDrawAll(void)
 
 		// Draw the string with a box around it
 		RECTMENU_DrawQuip(print,
+#ifdef _XBOX
+		                  NativeHD_ViewportX(r->x + (r->w >> 1)),
+#else
 		                  (r->x + (r->w >> 1)), // 50% width
+#endif
 		                  (r->y + (r->h >> 3)), // 12% height
 		                  0, FONT_CREDITS, JUSTIFY_CENTER | ORANGE, 4);
 	}
@@ -626,7 +630,11 @@ void UI_VsWaitForPressX(void)
 				DecalFont_DrawLine(sdata->lngStrings[promptString],
 
 				                   // Midpoint between pushBuffer Start X and End X
+#ifdef _XBOX
+				                   NativeHD_ViewportX(viewport->x + (viewport->w >> 1)),
+#else
 				                   viewport->x + (viewport->w >> 1),
+#endif
 
 				                   (viewport->y + UI_VS_WAIT_PROMPT_Y_OFFSET),
 
@@ -680,7 +688,11 @@ void UI_VsWaitForPressX(void)
 					DecalFont_DrawLine(statText,
 
 					                   // midpoint between Start X and Size X
+#ifdef _XBOX
+					                   NativeHD_ViewportX(viewport->x + battleStatsPos[statPlayerIndex].x),
+#else
 					                   (viewport->x + battleStatsPos[statPlayerIndex].x),
+#endif
 
 					                   // midpoint between Start Y and Size Y
 					                   (viewport->y + battleStatsPos[statPlayerIndex].y),
@@ -697,6 +709,9 @@ void UI_VsWaitForPressX(void)
 
 			memset(&clearColor, 0, sizeof(clearColor));
 			clearRect = *viewport;
+#ifdef _XBOX
+			NativeHD_ViewportRect(&clearRect);
+#endif
 			CTR_Box_DrawClearBox(&clearRect, &clearColor, 0, gGT->backBuffer->otMem.uiOT, &gGT->backBuffer->primMem);
 
 			// Allow Go-Back option to YouHit/HitYou

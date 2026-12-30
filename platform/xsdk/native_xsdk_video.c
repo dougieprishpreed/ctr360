@@ -501,10 +501,17 @@ static void XvUploadAll(void)
 /* The rectangle's rows go into the upload image at its origin, as a copy the
  * GPU draws (vulkan4xenon's drawn_upload: rows of a linear texture's pitch,
  * 64 texels, and a rectangle on the 8-pixel resolve grid), then a texel-exact
- * quad draws them into VRAM at their place. */
+ * quad draws them into VRAM at their place. The copy fetches the rows as a
+ * texture of its own height, and the GPU takes one of 16 rows or fewer from the
+ * packed mip tail, 16 rows further on: every short write (the pause screen's
+ * 8-row strips, palettes) landed as whatever an earlier upload had left there.
+ * So the copy is never shorter than XV_UPLOAD_MIN_ROWS; the quad still draws
+ * only the rectangle. */
+enum { XV_UPLOAD_MIN_ROWS=24 };
 static void XvUploadRect(int x,int y,int w,int h)
 {
-    unsigned pitch=((unsigned)w+63u)&~63u;
+    unsigned pitch=((unsigned)w+63u)&~63u,rows=((unsigned)h+7u)&~7u;
+    if(rows<XV_UPLOAD_MIN_ROWS)rows=XV_UPLOAD_MIN_ROWS;
     for(int row=0;row<h;row++){
         const u16 *in=xv.pixels+(y+row)*1024+x;u8 *out=xv.uploadRows.map+(size_t)row*pitch*4;
         for(int i=0;i<w;i++){out[4*i]=(u8)in[i];out[4*i+1]=(u8)(in[i]>>8);out[4*i+2]=0;out[4*i+3]=255;}
@@ -512,7 +519,7 @@ static void XvUploadRect(int x,int y,int w,int h)
     XvBegin();XvEndPass();
     XvLayout(&xv.upload,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy region={.bufferRowLength=pitch,.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},
-        .imageExtent={((unsigned)w+7u)&~7u,((unsigned)h+7u)&~7u,1}};
+        .imageExtent={((unsigned)w+7u)&~7u,rows,1}};
     vkCmdCopyBufferToImage(xv.command,xv.uploadRows.buffer,xv.upload.image,xv.upload.layout,1,&region);
     XvQuad(&xv.vram,&xv.upload,0,x,y,w,h,0,0,w/1024.0f,h/512.0f);
     XvLayout(&xv.vram,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);

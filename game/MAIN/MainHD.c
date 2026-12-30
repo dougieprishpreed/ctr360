@@ -213,6 +213,22 @@ int NativeHD_ViewportMidX(const struct PushBuffer *pb)
     return mid;
 }
 
+/* A split-screen world position in the HUD's squeezed units, for UI that marks
+ * a place in a viewport: the versus finish screen's comments, hit counts, the
+ * shade over a player who is ready and the frame around the winner's view.
+ * Left as they were, they sat a sixth of the screen towards the middle. */
+int NativeHD_ViewportX(int x)
+{
+    return g_nativeHDWidescreen && sdata->gGT->numPlyrCurrGame >= 2 ? NativeHD_DivRound3(4 * x - 256) : x;
+}
+
+void NativeHD_ViewportRect(RECT *r)
+{
+    int left = NativeHD_ViewportX(r->x), right = NativeHD_ViewportX(r->x + r->w);
+    r->x = (s16)left;
+    r->w = (s16)(right - left);
+}
+
 /* Draw-only copies of the authored frame's other layers, from the current
  * simulation state. Confetti draws with its update paused; window fades and
  * the FINAL LAP text draw, then their steps are undone. The UI window's fade

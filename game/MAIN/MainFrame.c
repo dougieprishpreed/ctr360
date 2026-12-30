@@ -1066,7 +1066,19 @@ void MainFrame_VisMemFullFrame(struct GameTracker *gGT, struct Level *level)
 
 		camDC->flags &= ~0x4000;
 
-		if (camDC->visLeafSrc == NULL)
+		if (g_ctrUnlimited && (camDC->visLeafSrc == NULL) && (camDC->visFaceSrc == NULL) && (visMem->visLeafSrc[playerIndex] != NULL) &&
+		    (visMem->visFaceSrc[playerIndex] != NULL))
+		{
+			/* The camera is over no track: a jump off a ramp. The kart's list
+			 * alone lacks track the camera still sees, which blinked out until
+			 * the camera was over ground again. Keep the view's last list and add
+			 * the kart's to it; rebuilt every frame, so karts' lists don't pile up. */
+			MainFrame_ReplacePackedVisList(visMem->visLeafList[playerIndex], visMem->visLeafSrc[playerIndex], ((mesh->numBspNodes + 0x1f) >> 5) << 2);
+			MainFrame_ReplacePackedVisList(visMem->visFaceList[playerIndex], visMem->visFaceSrc[playerIndex], ((mesh->numQuadBlock + 0x1f) >> 5) << 2);
+			MainFrame_VisMemAddDriverPVS(gGT, playerIndex);
+			camDC->flags |= 0x4000;
+		}
+		else if (camDC->visLeafSrc == NULL)
 		{
 			if ((driverPVS != NULL) && (driverPVS->visLeafSrc != NULL))
 			{
@@ -1080,7 +1092,11 @@ void MainFrame_VisMemFullFrame(struct GameTracker *gGT, struct Level *level)
 			MainFrame_ReplacePackedVisList(visMem->visLeafList[playerIndex], camDC->visLeafSrc, ((mesh->numBspNodes + 0x1f) >> 5) << 2);
 		}
 
-		if (camDC->visFaceSrc == NULL)
+		if ((camDC->flags & 0x4000) != 0)
+		{
+			/* Both lists are done, above. */
+		}
+		else if (camDC->visFaceSrc == NULL)
 		{
 			if ((driverPVS != NULL) && (driverPVS->visFaceSrc != NULL))
 			{

@@ -973,6 +973,55 @@ static s32 RenderAllLevelGeometry_ScaleDistanceShift8(s32 distToScreen, s32 scal
 	return CTR_MipsSra(product, 8);
 }
 
+/* The visibility lists last from frame to frame: while a view's camera is over
+ * no track (a jump off a ramp) and its kart's quadblock has no list, the view
+ * keeps its last one. The 1P level files hold player 1's lists alone, and with
+ * every view rebuilding those, such a view drew with the list the view before it
+ * had left, another player's: track blinked out mid-jump. Players 2-4 keep lists
+ * of their own here, swapped into slot 0 while their view is drawn. */
+enum
+{
+	CTRU_VIEW_LIST_WORDS = 0x400, // 32,768 quadblocks, BSP nodes or animated vertices
+};
+
+static struct CtruViewLists
+{
+	int *src[4];
+	int leaf[CTRU_VIEW_LIST_WORDS];
+	int face[CTRU_VIEW_LIST_WORDS];
+	int overt[CTRU_VIEW_LIST_WORDS];
+	int scvert[CTRU_VIEW_LIST_WORDS];
+} s_ctruViewLists[3];
+
+/* A new level (MainInit_VisMem). */
+void RenderAllLevelGeometry_ResetViewLists(void)
+{
+	memset(s_ctruViewLists, 0, sizeof(s_ctruViewLists));
+}
+
+static int RenderAllLevelGeometry_ViewListsFit(const struct Level *level1, const struct mesh_info *mesh)
+{
+	const int most = CTRU_VIEW_LIST_WORDS * 32;
+	return (mesh->numBspNodes <= most) && (mesh->numQuadBlock <= most) && (level1->numWaterVertices <= most) && (level1->numSCVert <= most);
+}
+
+/* Trades slot 0's lists and their sources with a view's; again puts them back. */
+static void RenderAllLevelGeometry_SwapViewLists(struct VisMem *visMem, struct CtruViewLists *view, int *lists[4])
+{
+	int **slotLists[4] = {&visMem->visLeafList[0], &visMem->visFaceList[0], &visMem->visOVertList[0], &visMem->visSCVertList[0]};
+	int **slotSrcs[4] = {&visMem->visLeafSrc[0], &visMem->visFaceSrc[0], &visMem->visOVertSrc[0], &visMem->visSCVertSrc[0]};
+	int k;
+	for (k = 0; k < 4; k++)
+	{
+		int *list = *slotLists[k];
+		int *src = *slotSrcs[k];
+		*slotLists[k] = lists[k];
+		*slotSrcs[k] = view->src[k];
+		lists[k] = list;
+		view->src[k] = src;
+	}
+}
+
 /* CTR Unlimited's Multiplayer Maxed (CTR-ModSDK USE_HIGHMP, MainFrame_08_RenderFrame.c): every
  * split-screen view draws the level as the 1P view does, from the 1P level files, whose visibility
  * lists exist for one player only. Each view in turn stands in as player 1: its driver and camera
@@ -980,22 +1029,47 @@ static s32 RenderAllLevelGeometry_ScaleDistanceShift8(s32 distToScreen, s32 scal
  * its own push buffer. The depth thresholds come from player 1's view, as the mod's do. */
 static void RenderAllLevelGeometry_EachViewAs1P(struct GameTracker *gGT, struct Level *level1, struct mesh_info *ptr_mesh_info)
 {
+	int ownLists = (gGT->visMem1 != NULL) && RenderAllLevelGeometry_ViewListsFit(level1, ptr_mesh_info);
 	struct MainRenderLevelGeometryScratch *scratch = CTR_SCRATCHPAD_PTR(struct MainRenderLevelGeometryScratch, 0);
 	int numPlyrCurrGame = gGT->numPlyrCurrGame;
 	struct Driver *d0 = gGT->drivers[0];
 	struct CameraDC dc0;
 	s32 distToScreen;
 	int i;
+#if defined(CTR_NATIVE) && (!defined(_XBOX) || defined(CTR_BEHOST))
+	/* Test aids: CTR_TEST_SHAREDVIS=1 draws every view from player 1's lists,
+	 * CTR_TEST_VISLOG=1 logs what each view has to draw. */
+	static int s_visLog = -1, s_sharedVis;
+	if (s_visLog < 0)
+	{
+		s_visLog = getenv("CTR_TEST_VISLOG") != NULL;
+		s_sharedVis = getenv("CTR_TEST_SHAREDVIS") != NULL;
+	}
+	if (s_sharedVis) ownLists = 0;
+#endif
 
 	memcpy(&dc0, &gGT->cameraDC[0], sizeof(struct CameraDC));
 
 	if ((level1->configFlags & 4) == 0)
 	{
-		AnimateWater1P(gGT->timer, level1->numWaterVertices, level1->ptr_water, level1->ptr_tex_waterEnvMap, gGT->visMem1->visOVertList[0]);
+		/* The water any view shows, as retail's 2-4 player versions do. */
+		int *own = gGT->visMem1->visOVertList[0];
+		if (!ownLists || (numPlyrCurrGame < 2))
+			AnimateWater1P(gGT->timer, level1->numWaterVertices, level1->ptr_water, level1->ptr_tex_waterEnvMap, own);
+		else if (numPlyrCurrGame == 2)
+			AnimateWater2P(gGT->timer, level1->numWaterVertices, level1->ptr_water, level1->ptr_tex_waterEnvMap, own, s_ctruViewLists[0].overt);
+		else if (numPlyrCurrGame == 3)
+			AnimateWater3P(gGT->timer, level1->numWaterVertices, level1->ptr_water, level1->ptr_tex_waterEnvMap, own, s_ctruViewLists[0].overt,
+			               s_ctruViewLists[1].overt);
+		else
+			AnimateWater4P(gGT->timer, level1->numWaterVertices, level1->ptr_water, level1->ptr_tex_waterEnvMap, own, s_ctruViewLists[0].overt,
+			               s_ctruViewLists[1].overt, s_ctruViewLists[2].overt);
 	}
 	else
 	{
 		AnimateQuad(gGT->timer << 7, level1->numSCVert, level1->ptrSCVert, gGT->visMem1->visSCVertList[0]);
+		for (i = 1; ownLists && (i < numPlyrCurrGame); i++)
+			AnimateQuad(gGT->timer << 7, level1->numSCVert, level1->ptrSCVert, s_ctruViewLists[i - 1].scvert);
 	}
 
 	if ((gGT->levelID == ADVENTURE_GARAGE) || (((gGT->gameMode1 & GAME_CUTSCENE) != 0) && (gGT->levelID != INTRO_CRASH)))
@@ -1024,9 +1098,20 @@ static void RenderAllLevelGeometry_EachViewAs1P(struct GameTracker *gGT, struct 
 	for (i = 0; i < numPlyrCurrGame; i++)
 	{
 		struct PushBuffer *pushBuffer = &gGT->pushBuffer[i];
+		struct CtruViewLists *view = (ownLists && (i != 0)) ? &s_ctruViewLists[i - 1] : NULL;
+		int *lists[4] = {0};
 
 		CTR_ClearRenderLists_1P2P(gGT, 1);
 		RenderLists_PreInit();
+
+		if (view != NULL)
+		{
+			lists[0] = view->leaf;
+			lists[1] = view->face;
+			lists[2] = view->overt;
+			lists[3] = view->scvert;
+			RenderAllLevelGeometry_SwapViewLists(gGT->visMem1, view, lists);
+		}
 
 		if (i != 0)
 		{
@@ -1040,9 +1125,32 @@ static void RenderAllLevelGeometry_EachViewAs1P(struct GameTracker *gGT, struct 
 			g_ctrUnlimitedViewVisibility = 1;
 			MainFrame_VisMemFullFrame(gGT, level1);
 			g_ctrUnlimitedViewVisibility = 0;
+			/* What it noted for the frames that keep the list (whether the
+			 * camera's list lacks the kart's quadblock, and the instances then used). */
+			if (i == 0)
+			{
+				dc0.flags = gGT->cameraDC[0].flags;
+				dc0.visInstSrc = gGT->cameraDC[0].visInstSrc;
+			}
+			else if (view != NULL)
+			{
+				gGT->cameraDC[i].flags = gGT->cameraDC[0].flags;
+				gGT->cameraDC[i].visInstSrc = gGT->cameraDC[0].visInstSrc;
+			}
 		}
 		gGT->numPlyrCurrGame = (u8)numPlyrCurrGame;
 		MainFrame_TraceLateRender("ctru-vis-exit");
+#if defined(CTR_NATIVE) && (!defined(_XBOX) || defined(CTR_BEHOST))
+		if (s_visLog)
+		{
+			const struct QuadBlock *under = gGT->drivers[0]->underDriver;
+			int faces = 0;
+			for (int w = 0; w < (ptr_mesh_info->numQuadBlock + 0x1f) >> 5; w++)
+				for (u32 bits = CTR_ReadU32LE(&gGT->visMem1->visFaceList[0][w]); bits != 0; bits &= bits - 1) faces++;
+			Platform_Log("[vis] t=%d view=%d faces=%d camera-list=%d kart-list=%d y=%d\n", (int)gGT->timer, i, faces, gGT->cameraDC[0].visFaceSrc != NULL,
+			             (under != NULL) && (under->pvs != NULL) && (under->pvs->visFaceSrc != NULL), (int)(gGT->drivers[0]->posCurr.y >> 8));
+		}
+#endif
 
 		/* RenderLists_Walk1P2P keeps every leaf at full detail under CTR Unlimited. */
 		gGT->bspLeafsDrawn += RenderLists_Init1P2P(ptr_mesh_info->bspRoot, gGT->visMem1->visLeafList[0], pushBuffer, (u32)&gGT->LevRenderLists[0],
@@ -1064,6 +1172,17 @@ static void RenderAllLevelGeometry_EachViewAs1P(struct GameTracker *gGT, struct 
 		{
 			CAM_SkyboxGlow(&level1->glowGradient[0], pushBuffer, &gGT->backBuffer->primMem, &pushBuffer->ptrOT[0x3ff]);
 		}
+
+		if (view != NULL)
+			RenderAllLevelGeometry_SwapViewLists(gGT->visMem1, view, lists);
+#if defined(CTR_NATIVE) && (!defined(_XBOX) || defined(CTR_BEHOST))
+		if (s_visLog)
+		{
+			const struct PrimMem *pm = &gGT->backBuffer->primMem;
+			Platform_Log("[visprim] t=%d view=%d used=%d left=%d\n", (int)gGT->timer, i, (int)((char *)pm->cursor - (char *)pm->start),
+			             (int)((char *)pm->guardEnd - (char *)pm->cursor));
+		}
+#endif
 	}
 
 	gGT->drivers[0] = d0;

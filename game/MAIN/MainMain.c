@@ -469,6 +469,32 @@ u32 main(void)
 #endif
 					MainRaceTrack_RequestLoad((s16)atoi(testLevel));
 				}
+				// CTR_TEST_WUMPA=<n>: player 1 holds that much fruit.
+				if (s_testJumped && (getenv("CTR_TEST_WUMPA") != NULL) && (gGT->levelID != MAIN_MENU_LEVEL) && (sdata->Loading.stage == LOAD_IDLE) &&
+				    (gGT->drivers[0] != NULL))
+					gGT->drivers[0]->numWumpas = (s8)atoi(getenv("CTR_TEST_WUMPA"));
+				// CTR_TEST_FINISH=<timer>: the race ends then for every player; the versus
+				// comments come 60 frames on, player 1 is ready at 120, all at 180.
+				if (s_testJumped && (getenv("CTR_TEST_FINISH") != NULL) && (gGT->levelID != MAIN_MENU_LEVEL) && (sdata->Loading.stage == LOAD_IDLE))
+				{
+					int since = gGT->timer - atoi(getenv("CTR_TEST_FINISH"));
+					if (since == 0)
+					{
+						for (int p = 0; p < gGT->numPlyrCurrGame; p++)
+							gGT->drivers[p]->actionsFlagSet |= ACTION_RACE_FINISHED;
+						MainGameEnd_Initialize();
+					}
+					if (since == 60) gGT->timerEndOfRaceVS = 0x95;
+					for (int p = 0; p < gGT->numPlyrCurrGame; p++)
+						if ((since == 120 && p == 0) || (since == 180 && p != 0)) sdata->Battle_EndOfRace.boolPressX[p] |= 2;
+				}
+				// CTR_TEST_AUTOPILOT=1: the AI drives the players once the race is on.
+				if (s_testJumped && (getenv("CTR_TEST_AUTOPILOT") != NULL) && (gGT->levelID != MAIN_MENU_LEVEL) &&
+				    (sdata->Loading.stage == LOAD_IDLE) && (gGT->trafficLightsTimer <= 0) && ((gGT->gameMode1 & START_OF_RACE) == 0))
+				{
+					for (int p = 0; p < gGT->numPlyrCurrGame; p++)
+						if (gGT->drivers[p] != NULL) BOTS_Driver_Convert(gGT->drivers[p]);
+				}
 				if (s_testJumped && (getenv("CTR_TEST_WEAPON") != NULL) && (gGT->levelID != MAIN_MENU_LEVEL) &&
 				    (sdata->Loading.stage == LOAD_IDLE) && (gGT->drivers[0] != NULL) && (gGT->trafficLightsTimer <= 0) &&
 				    (gGT->drivers[0]->heldItemID == HELD_ITEM_NONE))

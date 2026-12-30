@@ -384,13 +384,15 @@ void Platform_EndScene(void)
 	NativeRenderer_StoreFrameBuffer(activeDispEnv.disp.x, activeDispEnv.disp.y, activeDispEnv.disp.w, activeDispEnv.disp.h);
 #if defined(CTR_INTERNAL)
 	// Test aid, CTR_TEST_SHOT_EVERY=N: every N rendered frames, save all VRAM
-	// as shot_<frame>.tga (the displayed area is logged), hidden window or not.
+	// as shot_<frame>.tga (the displayed area is logged), hidden window or not;
+	// CTR_TEST_SHOT_FROM=<frame> starts there.
 	g_nativeTestFrame++;
 	{
 		static int lastShot = -1;
 		const char *every = SDL_getenv("CTR_TEST_SHOT_EVERY");
 		int period = (every != NULL) ? SDL_atoi(every) : 0;
-		if ((period > 0) && (g_nativeTestFrame % period == 0) && (g_nativeTestFrame != lastShot))
+		const char *from = SDL_getenv("CTR_TEST_SHOT_FROM");
+		if ((period > 0) && ((from == NULL) || (g_nativeTestFrame >= SDL_atoi(from))) && (g_nativeTestFrame % period == 0) && (g_nativeTestFrame != lastShot))
 		{
 			char name[64];
 			lastShot = g_nativeTestFrame;

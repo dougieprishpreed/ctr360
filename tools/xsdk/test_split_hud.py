@@ -20,7 +20,8 @@ def function(source,start):
  return source[begin:end]+'\n'
 code=re.search(r'#define NATIVE_HD_SPLIT_HUD_MARGIN \d+\n',hd)[0]+function(hd,'static int NativeHD_DivRound3(')+\
  function(hd,'static void NativeHD_WidenViewportHud(')+function(hd,'void NativeHD_WidenSplitScreenHud(')+\
- function(hd,'void NativeHD_WidenSideBySideHud(')+function(hd,'int NativeHD_ViewportMidX(')
+ function(hd,'void NativeHD_WidenSideBySideHud(')+function(hd,'int NativeHD_ViewportMidX(')+\
+ function(hd,'int NativeHD_ViewportX(')+function(hd,'void NativeHD_ViewportRect(')
 slots=ui[ui.index('enum UIHudSlot'):ui.index('};',ui.index('enum UIHudSlot'))+2]
 tables=''
 for name in ('4P_P1','4P_P2','4P_P3','4P_P4','2P_P1','2P_P2'):
@@ -98,6 +99,13 @@ int main(void){
   struct PushBuffer pb={quarters[p]};tracker.numPlyrCurrGame=players;
   assert(Out(NativeHD_ViewportMidX(&pb))>(Left(p)+Right(p))/2-2 && Out(NativeHD_ViewportMidX(&pb))<(Left(p)+Right(p))/2+2);
  }
+ /* The versus finish screen's comment and shade: on the viewport's centre and over all of it,
+  * two full-width views included. */
+ for(int players=2;players<=4;players++)for(int p=0;p<players;p++){
+  RECT r=players==2?(RECT){0,(s16)(p?0x6e:0),0x200,0x6a}:quarters[p];double l=r.x*2.5,e=(r.x+r.w)*2.5;tracker.numPlyrCurrGame=players;
+  assert(Out(NativeHD_ViewportX(r.x+r.w/2))>(l+e)/2-3 && Out(NativeHD_ViewportX(r.x+r.w/2))<(l+e)/2+3);
+  NativeHD_ViewportRect(&r);assert(Out(r.x)>l-1.2 && Out(r.x)<l+1.2 && Out(r.x+r.w)>e-1.2 && Out(r.x+r.w)<e+1.2);
+ }
  struct PushBuffer full={{0,0,0x200,0x6a}};tracker.numPlyrCurrGame=2;assert(NativeHD_ViewportMidX(&full)==256);
  g_nativeHDWidescreen=0;tracker.numPlyrCurrGame=4;{struct PushBuffer pb={quarters[1]};assert(NativeHD_ViewportMidX(&pb)==0x103+0xfd/2);}
  /* CTR Unlimited's side-by-side 2P: full-height halves 0xfd wide at x 0 and 0x103, the
@@ -123,7 +131,7 @@ int main(void){
  }
  for(int p=0;p<2;p++){struct PushBuffer pb={{p?0x103:0,0,0xfd,0xd8}};tracker.numPlyrCurrGame=2;
   assert(Out(NativeHD_ViewportMidX(&pb))>(Left(p)+Right(p))/2-2 && Out(NativeHD_ViewportMidX(&pb))<(Left(p)+Right(p))/2+2);}
- printf("PASS: %u outer 3/4-player HUD anchors moved out to the title-safe edge; place numbers at each viewport's outer side; groups kept; centred text on each viewport; 4:3 as authored; CTR Unlimited side-by-side 2P: each HUD in its own half, %u outer anchors moved, centred text on each half\n",moved,sideMoved);
+ printf("PASS: %u outer 3/4-player HUD anchors moved out to the title-safe edge; place numbers at each viewport's outer side; groups kept; centred text, comments and shades on each viewport; 4:3 as authored; CTR Unlimited side-by-side 2P: each HUD in its own half, %u outer anchors moved, centred text on each half\n",moved,sideMoved);
 }
 '''.replace('SLOTS',slots).replace('TABLES',tables).replace('CODE',code)
 def run(text,name):
@@ -133,4 +141,6 @@ def run(text,name):
 r=run(c,'split-hud');assert r.returncode==0,r.stdout+r.stderr;print(r.stdout.strip())
 unmoved=c.replace('widened = 1;','widened = 1;return;',1)
 assert unmoved!=c and run(unmoved,'split-hud-squeezed').returncode!=0
+shade=c.replace('{\n    int left = NativeHD_ViewportX','{\n    return;int left = NativeHD_ViewportX')
+assert shade!=c and run(shade,'split-hud-shade').returncode!=0
 print('PASS: the squeezed layout (place numbers over the middle of each viewport) rejected')

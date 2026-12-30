@@ -482,6 +482,9 @@ void VB_EndEvent_DrawMenu(void)
 					box.w = VB_PUSH_BUFFER_FROM_OFFSET(pushBufferOffset).rect.w + 2 * VB_WINNER_BOX_X_PAD;
 					box.h = VB_PUSH_BUFFER_FROM_OFFSET(pushBufferOffset).rect.h + 2 * VB_WINNER_BOX_Y_PAD;
 
+#ifdef _XBOX
+					NativeHD_ViewportRect(&box);
+#endif
 					VB_DRAW_OUTER_RECT(&box, VB_BATTLE_COLOR_PTR, 0, GAME_TRACKER->backBuffer->otMem.uiOT);
 
 					{

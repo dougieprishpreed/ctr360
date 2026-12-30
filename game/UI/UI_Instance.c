@@ -376,7 +376,14 @@ void UI_INSTANCE_InitAll(void)
 
 	// used for multiplayer wumpa
 	sdata->ptrPushBufferUI = (int)NULL;
-	if (gGT->numPlyrCurrGame >= 2)
+	if ((gGT->numPlyrCurrGame >= 2)
+#ifdef CTR_NATIVE
+	    /* CTR Unlimited draws each player's fruit in the HUD, as 1P does (its
+	     * UI_INSTANCE_InitAll, ModSDK without USE_DECALMP): the VRAM corner of
+	     * retail's fruit picture holds textures of the 1P levels it loads. */
+	    && !g_ctrUnlimited
+#endif
+	)
 	{
 		sdata->ptrPushBufferUI = (int)&sdata->pushBuffer_DecalMP;
 	}

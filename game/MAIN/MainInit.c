@@ -32,6 +32,11 @@ void MainInit_VisMem(struct GameTracker *gGT)
 	struct VisMem *visMem = gGT->level1->visMem;
 	gGT->visMem1 = visMem;
 
+#ifdef CTR_NATIVE
+	extern void RenderAllLevelGeometry_ResetViewLists(void);
+	RenderAllLevelGeometry_ResetViewLists();
+#endif
+
 	if (visMem == NULL)
 	{
 		return;

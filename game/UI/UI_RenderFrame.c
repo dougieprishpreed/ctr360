@@ -195,7 +195,14 @@ void UI_RenderFrame_Racing()
 				}
 				if (((playerStruct->actionsFlagSet & ACTION_RACE_FINISHED) == 0) && ((gameMode1 & BATTLE_MODE) == 0))
 				{
-					UI_DrawSlideMeter(hudStructPtr[UI_HUD_SLOT_SLIDE_METER].x + ctruOffset - 8, hudStructPtr[UI_HUD_SLOT_SLIDE_METER].y + 3, playerStruct);
+					/* 3 and 4 players: the 1P offsets put the right-hand meters
+					 * across the divider and the reserves bar, 5 lines under the
+					 * meter, below its view. Retail's x, between the lap text and
+					 * the edge. */
+					if (numPlyr > 2)
+						UI_DrawSlideMeter(hudStructPtr[UI_HUD_SLOT_SLIDE_METER].x, hudStructPtr[UI_HUD_SLOT_SLIDE_METER].y + 1, playerStruct);
+					else
+						UI_DrawSlideMeter(hudStructPtr[UI_HUD_SLOT_SLIDE_METER].x + ctruOffset - 8, hudStructPtr[UI_HUD_SLOT_SLIDE_METER].y + 3, playerStruct);
 				}
 			}
 			else
@@ -1112,6 +1119,25 @@ void UI_RenderFrame_Wumpa3D_2P3P4P(struct GameTracker *gGT)
 	RECT *viewport;
 	struct PushBuffer *wumpaPushBuffer;
 	u32 packedRect;
+
+#ifdef CTR_NATIVE
+	/* CTR Unlimited (ModSDK's MultiplayerWumpaHUD without USE_DECALMP): each
+	 * player has a fruit of their own in the HUD; it goes when they finish. */
+	if (g_ctrUnlimited)
+	{
+		for (int i = 0; i < gGT->numPlyrCurrGame; i++)
+		{
+			struct Driver *finished = gGT->drivers[i];
+			if ((finished != NULL) && (finished->instFruitDisp != NULL) && ((finished->actionsFlagSet & ACTION_RACE_FINISHED) != 0))
+			{
+				finished->instFruitDisp->scale.x = 0;
+				finished->instFruitDisp->scale.y = 0;
+				finished->instFruitDisp->scale.z = 0;
+			}
+		}
+		return;
+	}
+#endif
 
 	// NOTE(aalhendi): Retail copies packed RECT halfwords; native unpacks them
 	// explicitly to avoid strict-aliasing UB from writing RECT fields as u32.

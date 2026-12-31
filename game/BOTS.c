@@ -2462,7 +2462,13 @@ UpdateTireColorTimer:
 
 						struct Instance *plantInst = plant->inst;
 
-						if (botDriver->botData.aiPhysics.rotXZ < 0xb40)
+						if ((botDriver->botData.aiPhysics.rotXZ < 0xb40)
+#ifdef CTR_NATIVE
+						    // Only drivers 0-3 have a camera. Retail moves one for every eaten bot: driver
+						    // 4's lands in DecalMP[0], its rot.y and rot.z in DecalMP[0].inst (issue #2).
+						    && (botDriver->driverID < len(gGT->pushBuffer))
+#endif
+						)
 						{
 							SVECTOR v;
 							v.vx = 0xfa;

@@ -83,7 +83,12 @@ struct CheckpointNode *RB_Warpball_NewPathNode(struct CheckpointNode *cn, struct
 	if (d != NULL)
 	{
 		currNode = cn;
-		if (d->checkpoint.branchChoiceIndex == cn->nextIndex_left)
+		if (
+#ifdef CTR_NATIVE
+		    // 0xff is "no left path", never a node, whatever the driver's choice.
+		    (cn->nextIndex_left != 0xff) &&
+#endif
+		    (d->checkpoint.branchChoiceIndex == cn->nextIndex_left))
 		{
 			return &GAME_TRACKER->level1->ptr_restart_points[cn->nextIndex_left];
 		}
@@ -208,6 +213,9 @@ void RB_Warpball_SetTargetDriver(struct TrackerWeapon *tw)
 	struct Driver *target;
 	s32 targetDistance;
 	s16 i, j, forwardStep;
+#ifdef CTR_NATIVE
+	s32 stepsLeft = GAME_TRACKER->level1->cnt_restart_points;
+#endif
 
 	target = tw->driverTarget;
 	if (target == NULL)
@@ -225,6 +233,14 @@ void RB_Warpball_SetTargetDriver(struct TrackerWeapon *tw)
 			targetNode = prevNode;
 			break;
 		}
+#ifdef CTR_NATIVE
+		// Every node seen and no end: a custom track's branch that never meets the finish.
+		if (stepsLeft-- <= 0)
+		{
+			targetNode = &GAME_TRACKER->level1->ptr_restart_points[target->checkpoint.currentIndex];
+			break;
+		}
+#endif
 		prevNode = targetNode;
 		targetNode = RB_Warpball_NewPathNode(prevNode, tw->driverTarget);
 	}
@@ -282,6 +298,9 @@ void RB_Warpball_SeekDriver(struct TrackerWeapon *tw, u32 checkpointIndex, struc
 	}
 
 	cn = &GAME_TRACKER->level1->ptr_restart_points[checkpointIndex];
+#ifdef CTR_NATIVE
+	s32 stepsLeft = GAME_TRACKER->level1->cnt_restart_points;
+#endif
 	while (1)
 	{
 		if ((s32)d->distanceToFinish_curr > (cn->distToFinish << 3) || cn == GAME_TRACKER->level1->ptr_restart_points)
@@ -289,6 +308,13 @@ void RB_Warpball_SeekDriver(struct TrackerWeapon *tw, u32 checkpointIndex, struc
 			tw->nodeCurrIndex = cn - GAME_TRACKER->level1->ptr_restart_points;
 			return;
 		}
+#ifdef CTR_NATIVE
+		if (stepsLeft-- <= 0)
+		{
+			tw->nodeCurrIndex = checkpointIndex;
+			return;
+		}
+#endif
 		cn = RB_Warpball_NewPathNode(cn, tw->driverTarget);
 	}
 }
@@ -552,6 +578,9 @@ void RB_Warpball_ThTick(struct Thread *t)
 			if (segmentLength <= progress)
 			{
 				progress = CTR_MipsSubLo(progress, segmentLength);
+#ifdef CTR_NATIVE
+				s32 stepsLeft = GAME_TRACKER->level1->cnt_restart_points;
+#endif
 
 				do
 				{
@@ -568,6 +597,14 @@ void RB_Warpball_ThTick(struct Thread *t)
 					{
 						break;
 					}
+#ifdef CTR_NATIVE
+					// Nodes on one spot have no length to use up: start the next segment.
+					if (stepsLeft-- <= 0)
+					{
+						progress = CTR_MipsNegLo(segmentLength);
+						break;
+					}
+#endif
 				} while (1);
 
 				progress = CTR_MipsAddLo(progress, segmentLength);

@@ -1915,6 +1915,15 @@ void CAM_ThTick(struct Thread *t)
 	void **ptrs = ST1_GETPOINTERS(psVar14);
 	psVar19 = ptrs[ST1_CAMERA_EOR];
 
+#ifdef CTR_NATIVE
+	// CTR Unlimited's arenas can have an empty entry here (The North Bowl). A PS1 reads
+	// its low memory through it; the console stops with a fault (issue #2).
+	if (psVar19 == NULL)
+	{
+		goto SkipNewCameraEOR;
+	}
+#endif
+
 	// number of EOR cameras
 	sVar6 = *psVar19;
 

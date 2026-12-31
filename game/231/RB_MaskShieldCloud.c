@@ -395,7 +395,12 @@ void RB_ShieldDark_ThTick_Grow(struct Thread *th)
 	    ((struct Driver *)th->parentThread->object)->kartState == KS_MASK_GRABBED)
 	{
 		struct Driver *owner = th->parentThread->object;
-		if (shield->flags & SHIELD_FLAG_CRASH_ATTACK)
+		if ((shield->flags & SHIELD_FLAG_CRASH_ATTACK)
+#ifdef CTR_NATIVE
+		    // only drivers 0-3 have a view to flash
+		    && (owner->driverID < len(GAME_TRACKER->pushBuffer))
+#endif
+		)
 		{
 			GAME_TRACKER->pushBuffer[((struct Driver *)th->parentThread->object)->driverID].fadeFromBlack_currentValue = 0x1fff;
 			GAME_TRACKER->pushBuffer[((struct Driver *)th->parentThread->object)->driverID].fadeFromBlack_desiredResult = 0x1000;

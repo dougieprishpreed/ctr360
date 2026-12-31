@@ -637,7 +637,11 @@ static struct Thread *CS_Podium_InitDancer(struct Model *model, u8 modelID, s32 
 	struct Thread *thread;
 
 	if (modelID == NOFUNC)
-		return CS_Thread_Init(modelID, name, initData, yawOffset, NULL);
+	{
+		// Nobody in this place. CS_Thread_Init would take 0 for a camera script, and the podium has none.
+		Platform_LogError("[podium] no driver ranked %d\n", (int)rank + 1);
+		return NULL;
+	}
 	/* Each podium slot owns its loaded victory/defeat model. A shared model
 	 * ID can refer to a different file (or another slot); retain this slot's
 	 * model across birth, which copies the pointer into the new instance. */

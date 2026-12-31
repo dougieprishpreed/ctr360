@@ -30,6 +30,11 @@ union NativeScratchpadStorage
 
 CTR_STATIC_ASSERT(sizeof(union NativeScratchpadStorage) == CTR_SCRATCHPAD_SIZE);
 
+#ifdef CTR_BEHOST
+/* The test hosts link this section at the console's address (tools/behost/build.sh): level pointers then have
+ * the console's bytes and are above 0x80000000 there too. */
+__attribute__((section(".ctrarena,\"aw\",@nobits#"), aligned(16)))
+#endif
 global_variable char s_mempackMemory[CTR_NATIVE_MEMPACK_RAMEX_SIZE];
 global_variable struct PlatformMempackArena s_mempackArena;
 global_variable union NativeScratchpadStorage s_scratchpadMemory;

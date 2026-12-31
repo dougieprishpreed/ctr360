@@ -143,6 +143,60 @@ int Behost_TourPlayers(void)
 	return (n >= 1 && n <= 4) ? n : 1;
 }
 
+/* CTR_TEST_DRIVE=1: a pad per player (CTR_TEST_PLAYERS), read through the
+ * console's own input code. Each steers its kart for the checkpoint two ahead,
+ * uses its items, backs off a wall it is stuck on, and taps A once the race is
+ * over, so races, results and whole cups (CTR_TEST_CUP) play through with the
+ * players' physics. Player 2 parks for 1 s in 8, so the places change. */
+int Behost_TestPad(unsigned user, unsigned short *buttons, short *lx)
+{
+	static int s_stuck[4], s_back[4], s_best[4], s_same[4], s_level[4];
+	const char *players = getenv("CTR_TEST_PLAYERS");
+	struct GameTracker *g = sdata ? sdata->gGT : NULL;
+	struct Driver *d;
+	int n = players ? atoi(players) : 1, t = s_bhFrame;
+	if (!Bh_EnvSet("CTR_TEST_DRIVE") || (int)user >= n)
+		return 0;
+	if (g == NULL || g->level1 == NULL || sdata->Loading.stage != LOAD_IDLE || g->levelID == MAIN_MENU_LEVEL)
+		return 1;
+	d = g->drivers[user];
+	if ((g->gameMode1 & END_OF_RACE) || g->levelID > 24 || d == NULL || (d->actionsFlagSet & ACTION_BOT))
+	{
+		/* every player: the Versus results wait for all of them */
+		if ((t + (int)user * 9) % 40 < 3) *buttons |= XINPUT_GAMEPAD_A;
+		return 1;
+	}
+	if (g->level1->cnt_restart_points > 0 && d->checkpoint.currentIndex < g->level1->cnt_restart_points)
+	{
+		struct CheckpointNode *cp = g->level1->ptr_restart_points;
+		struct CheckpointNode *to = &cp[cp[cp[d->checkpoint.currentIndex].nextIndex_forward].nextIndex_forward];
+		int want = ratan2(to->pos.x - (d->posCurr.x >> 8), to->pos.z - (d->posCurr.z >> 8));
+		int off = ((want - d->angle + 0x800) & 0xfff) - 0x800;
+		int steer = off * 160;
+		*lx = (short)(steer > 32000 ? 32000 : steer < -32000 ? -32000 : steer);
+		*lx = (short)-*lx;
+	}
+	s_stuck[user] = (d->speedApprox < 0x200 && d->speedApprox > -0x200 && g->trafficLightsTimer <= 0) ? s_stuck[user] + 1 : 0;
+	if (s_stuck[user] > 45) { s_back[user] = 40; s_stuck[user] = 0; }
+	if (s_back[user] > 0) { s_back[user]--; *buttons |= XINPUT_GAMEPAD_X | XINPUT_GAMEPAD_DPAD_DOWN; *lx = (short)-*lx; }
+	else if (!(user == 1 && (t % 240) < 30)) *buttons |= XINPUT_GAMEPAD_A;
+	if ((t + (int)user * 17) % 50 < 2) *buttons |= XINPUT_GAMEPAD_B;
+	/* 600 frames without getting further: a ramp these drivers cannot clear. The AI finishes the race. */
+	{
+		int track = g->level1->cnt_restart_points > 0 ? g->level1->ptr_restart_points[0].distToFinish * 8 : 0;
+		int done = (d->lapIndex - ((d->actionsFlagSet & ACTION_BEHIND_START_LINE) != 0)) * track + track - d->distanceToFinish_curr;
+		if (s_level[user] != g->levelID || g->trafficLightsTimer > 0 || done > s_best[user] + 64)
+			s_same[user] = 0, s_best[user] = done, s_level[user] = g->levelID;
+	}
+	if (++s_same[user] > 600)
+	{
+		s_same[user] = 0;
+		Platform_Log("[behost] player %u gave up at checkpoint %d of level %d\n", user, d->checkpoint.currentIndex, (int)g->levelID);
+		BOTS_Driver_Convert(d);
+	}
+	return 1;
+}
+
 static void Bh_WatchList(const char *where)
 {
 	static int **s_list;

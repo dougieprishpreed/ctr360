@@ -28,7 +28,8 @@ run() {
   # unset ones as empty strings, and the test-level aid read an empty
   # CTR_TEST_LEVEL as level 0 with no players.
   for v in BEHOST_DUMPINST BEHOST_DUMPPART BEHOST_DUMPDRV BEHOST_DUMPST BEHOST_TOUR BEHOST_TOUR_START BEHOST_TOUR_PLAYERS \
-           BEHOST_INI CTR_TEST_LEVEL CTR_TEST_MODE1 CTR_TEST_MODE2 CTR_TEST_PLAYERS CTR_TEST_WEAPON CTR_TEST_BOSS; do
+           BEHOST_INI CTR_TEST_LEVEL CTR_TEST_MODE1 CTR_TEST_MODE2 CTR_TEST_PLAYERS CTR_TEST_WEAPON CTR_TEST_BOSS \
+           CTR_TEST_DRIVE CTR_TEST_CUP CTR_TEST_LAPS CTR_TEST_ORB; do
     [ -z "${!v:-}" ] && unset $v
   done
   ( cd "$d" && env BEHOST_ROOT="$d" BEHOST_TRACE="$d/trace.txt" BEHOST_LOG="$d/game.log" BEHOST_FRAMES="$frames" \

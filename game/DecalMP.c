@@ -27,6 +27,26 @@ static inline struct InstDrawPerPlayer *DecalMP_GetIdpp(struct Instance *inst, i
 	return (struct InstDrawPerPlayer *)((char *)INST_GETIDPP(inst) + (cameraID * sizeof(struct InstDrawPerPlayer)));
 }
 
+#ifdef CTR_NATIVE
+// Retail draws each small, distant kart once into spare VRAM and
+// pastes that picture into the view, saving PS1 fill rate. On the
+// 360 those pictures showed as garbled blocks, so every kart is
+// drawn as its model in each view, keeping PIXEL_LOD's distance
+// scale. No DecalMP entry is made, so DecalMP_02/03 must not run:
+// nothing refreshes the entries they would read.
+// CTR Unlimited does so everywhere: its split screen loads the 1P
+// textures, which fill that spare VRAM (ModSDK leaves USE_DECALMP
+// off, and its executable never calls these functions).
+static inline int DecalMP_DrawsModels(void)
+{
+#ifdef _XBOX
+	return 1;
+#else
+	return g_ctrUnlimited;
+#endif
+}
+#endif
+
 
 void DecalMP_01(struct GameTracker *gGT)
 {
@@ -51,20 +71,7 @@ void DecalMP_01(struct GameTracker *gGT)
 
 			struct Instance *inst = driver->instSelf;
 #ifdef CTR_NATIVE
-			// Retail draws each small, distant kart once into spare VRAM and
-			// pastes that picture into the view, saving PS1 fill rate. On the
-			// 360 those pictures showed as garbled blocks, so every kart is
-			// drawn as its model in each view, keeping PIXEL_LOD's distance
-			// scale. No DecalMP entry is made, so DecalMP_02/03 do nothing.
-			// CTR Unlimited does so everywhere: its split screen loads the 1P
-			// textures, which fill that spare VRAM (ModSDK leaves USE_DECALMP
-			// off, and its executable never calls these functions).
-#ifdef _XBOX
-			const int drawModels = 1;
-#else
-			const int drawModels = g_ctrUnlimited;
-#endif
-			if (drawModels)
+			if (DecalMP_DrawsModels())
 			{
 				inst->flags = (inst->flags | PIXEL_LOD) & ~PUSHBUFFER_EXISTS;
 				DecalMP_GetIdpp(inst, cameraID)->pushBuffer = pb;
@@ -107,6 +114,13 @@ void DecalMP_01(struct GameTracker *gGT)
 
 void DecalMP_02(struct GameTracker *gGT)
 {
+#ifdef CTR_NATIVE
+	if (DecalMP_DrawsModels())
+	{
+		return;
+	}
+#endif
+
 	for (int index = 0; index < 12; index++)
 	{
 		struct DecalMPEntry *entry = DecalMP_GetEntry(gGT, index);
@@ -168,6 +182,13 @@ void DecalMP_03(struct GameTracker *gGT)
 	int texY = (gGT->numPlyrCurrGame == 2) ? 0x180 : 0x100;
 	int maxTexX = (gGT->numPlyrCurrGame > 2) ? 0x2c0 : 0x380;
 	int texX = 0x1a0;
+
+#ifdef CTR_NATIVE
+	if (DecalMP_DrawsModels())
+	{
+		return;
+	}
+#endif
 
 	for (int index = 0; index < 12; index++)
 	{

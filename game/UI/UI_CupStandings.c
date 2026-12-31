@@ -103,7 +103,14 @@ void UI_CupStandings_FinalizeCupRanks(void)
 		}
 
 		int previousRankValue = (u16)data.cupPositionPerPlayer[rankSlot];
+#ifdef CTR_NATIVE
+		// Retail stores the slot here, not the driver in it (0x8005607c). After a tie for first that could
+		// list one driver twice and leave nobody first: the podium then asked for driver model 0 and read
+		// a script through a NULL pointer, which stops the console.
+		data.cupPositionPerPlayer[rankSlot] = data.cupPositionPerPlayer[selectedRankSlot];
+#else
 		data.cupPositionPerPlayer[rankSlot] = (s16)selectedRankSlot;
+#endif
 		data.cupPositionPerPlayer[selectedRankSlot] = (s16)previousRankValue;
 
 		bestRank = 99;

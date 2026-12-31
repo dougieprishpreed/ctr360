@@ -466,9 +466,43 @@ u32 main(void)
 						MainRaceTrack_RequestLoad(bossLevels[boss]);
 					}
 					else
+					// CTR_TEST_CUP=<level>,<level>,<level>,<level>: that arcade cup, from its first race
+					// (CTR_TEST_LEVEL only has to be set).
+					if (getenv("CTR_TEST_CUP") != NULL && getenv("CTR_TEST_CUP")[0] != 0)
+					{
+						const char *track = getenv("CTR_TEST_CUP");
+						for (int i = 0; i < 4; i++)
+						{
+							data.ArcadeCups[0].CupTrack[i].trackID = atoi(track);
+							if (strchr(track, ',') != NULL) track = strchr(track, ',') + 1;
+						}
+						gGT->gameMode2 |= CUP_ANY_KIND;
+						gGT->cup.cupID = 0;
+						gGT->cup.trackIndex = 0;
+						for (int i = 0; i < 8; i++) gGT->cup.points[i] = 0;
+						MainRaceTrack_RequestLoad((s16)data.ArcadeCups[0].CupTrack[0].trackID);
+					}
+					else
 #endif
 					MainRaceTrack_RequestLoad((s16)atoi(testLevel));
 				}
+#ifdef CTR_BEHOST
+				// CTR_TEST_LAPS=<n>: races of n laps. CTR_TEST_ORB=1: a player without an item gets a
+				// warp orb whenever none is about, and CTR_TEST_DRIVE's pads fire it.
+				if (s_testJumped && (getenv("CTR_TEST_LAPS") != NULL) && (getenv("CTR_TEST_LAPS")[0] != 0)) gGT->numLaps = (s8)atoi(getenv("CTR_TEST_LAPS"));
+				if (s_testJumped && (getenv("CTR_TEST_ORB") != NULL) && (getenv("CTR_TEST_ORB")[0] != 0) && (gGT->levelID != MAIN_MENU_LEVEL) &&
+				    (sdata->Loading.stage == LOAD_IDLE) && (gGT->trafficLightsTimer <= 0) && ((gGT->gameMode1 & (WARPBALL_HELD | START_OF_RACE | END_OF_RACE)) == 0))
+				{
+					struct Driver *d = gGT->drivers[(gGT->timer >> 6) % gGT->numPlyrCurrGame];
+					if ((d != NULL) && ((d->actionsFlagSet & ACTION_BOT) == 0) && (d->heldItemID == HELD_ITEM_NONE))
+					{
+						d->heldItemID = HELD_ITEM_WARPBALL;
+						d->numHeldItems = 1;
+						d->itemRollTimer = 0;
+						gGT->gameMode1 |= WARPBALL_HELD;
+					}
+				}
+#endif
 				// CTR_TEST_WUMPA=<n>: player 1 holds that much fruit.
 				if (s_testJumped && (getenv("CTR_TEST_WUMPA") != NULL) && (gGT->levelID != MAIN_MENU_LEVEL) && (sdata->Loading.stage == LOAD_IDLE) &&
 				    (gGT->drivers[0] != NULL))

@@ -39,9 +39,10 @@ void VehLap_UpdateProgress(struct Driver *driver)
 	if ((driver->actionsFlagSet & ACTION_BOT) != 0)
 	{
 		checkpointIndex = driver->botData.ai_quadblock_checkpointIndex;
-#ifdef CTR_BEHOST
-		// Retail reads restart point 255 (past the array) for a bot over a quad without a checkpoint; those
-		// bytes differ between the raw and converted images, so the byte-order test host skips the read.
+#ifdef CTR_NATIVE
+		// Retail reads restart point 255 (past the array) for a bot over a quad without a checkpoint and
+		// leaves 255 as the bot's checkpoint. A warp orb aimed at that bot then walked the bytes after the
+		// array, without end on some tracks (issue #2). Keep the bot's last progress, as players do below.
 		if (checkpointIndex == VEH_LAP_INVALID_CHECKPOINT)
 			checkpointIndex = -1;
 #endif

@@ -420,7 +420,8 @@ static int CtruNav_Build(const struct Level *lev)
 					terrain = TERRAIN_ICY_ROAD;
 				f->flags = (s16)(terrain << 3);
 			}
-			f->goBackCount = found ? quad->checkpointIndex : s_ctruNavSegment[i];
+			/* The bot's checkpoint. Much of the arenas' ground has none (0xff): the path knows its own. */
+			f->goBackCount = (found && (quad->checkpointIndex < lev->cnt_restart_points)) ? quad->checkpointIndex : s_ctruNavSegment[i];
 			f->pathChangeOpcode = (s16)((((path + 1) % 3) << 10) | n);
 			f->specialBits = 0;
 			s_ctruNavNormal[n] = normal;

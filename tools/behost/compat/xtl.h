@@ -34,7 +34,18 @@ typedef struct { WORD wLeftMotorSpeed,wRightMotorSpeed; } XINPUT_VIBRATION;
 #define XINPUT_GAMEPAD_B 0x2000
 #define XINPUT_GAMEPAD_X 0x4000
 #define XINPUT_GAMEPAD_Y 0x8000
-static inline DWORD XInputGetState(DWORD user, XINPUT_STATE *out) { (void)user; memset(out, 0, sizeof(*out)); return ERROR_DEVICE_NOT_CONNECTED; }
+/* No pads, or CTR_TEST_DRIVE's drivers (behost_platform.c). */
+int Behost_TestPad(unsigned user, unsigned short *buttons, short *lx);
+static inline DWORD XInputGetState(DWORD user, XINPUT_STATE *out)
+{
+	unsigned short buttons = 0;
+	short lx = 0;
+	memset(out, 0, sizeof(*out));
+	if (!Behost_TestPad((unsigned)user, &buttons, &lx)) return ERROR_DEVICE_NOT_CONNECTED;
+	out->Gamepad.wButtons = buttons;
+	out->Gamepad.sThumbLX = lx;
+	return ERROR_SUCCESS;
+}
 static inline DWORD XInputSetState(DWORD user, const XINPUT_VIBRATION *in) { (void)user; (void)in; return ERROR_DEVICE_NOT_CONNECTED; }
 static inline void QueryPerformanceCounter(LARGE_INTEGER *out)
 {
